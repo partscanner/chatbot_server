@@ -1,0 +1,31 @@
+{
+  "name": "chatbot_partscanner",
+  "version": "1.0.0",
+  "description": "Chatbot for part scanning and management",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Alenwuhl/chatbot_partScaneer.git"
+  },
+  "keywords": [
+    "chatbot",
+    "part-scanner",
+    "inventory"
+  ],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Alenwuhl/chatbot_partScaneer/issues"
+  },
+  "homepage": "https://github.com/Alenwuhl/chatbot_partScaneer#readme",
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  }
+}
