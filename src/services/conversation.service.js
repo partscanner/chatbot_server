@@ -1,0 +1,541 @@
+import User from '../models/User.js';
+import Session from '../models/Session.js';
+import Message from '../models/Message.js';
+import PartRequest from '../models/PartRequest.js';
+import { 
+  STATE_AWAITING_PLATE, 
+  STATE_AWAITING_VEHICLE_CHOICE, 
+  STATE_AWAITING_PART, 
+  STATE_COMPLETED, 
+  SESSION_TTL_MINUTES 
+} from './conversation.states.js';
+import { isValidIsraeliPlate } from '../utils/licensePlate.js';
+import { sendTextMessage, sendVehicleChoiceMessage } from './whatsapp.service.js';
+import { getMessage } from '../i18n/index.js';
+import { fetchVehicleByPlate } from './vehicle.service.js';
+import { notifyNewPartRequest } from './notification.service.js';
+
+/**
+ * Builds a formatted vehicle details block without empty lines.
+ * Only includes fields that have actual values.
+ * 
+ * @param {object} vehicleData - Vehicle data
+ * @returns {string} Formatted details block
+ */
+function buildVehicleDetailsBlock(vehicleData) {
+  const { plate, make, model, year, color } = vehicleData || {};
+  const lines = [];
+
+  if (make || model) {
+    const vehicleName = [make, model].filter(Boolean).join(' ');
+    lines.push(`🚗 ${vehicleName}`);
+  }
+
+  if (year) {
+    lines.push(`📅 ${year}`);
+  }
+
+  if (color) {
+    lines.push(`🎨 ${color}`);
+  }
+
+  if (plate) {
+    lines.push(`📛 ${plate}`);
+  }
+
+  return lines.join('\n');
+}
+
+async function saveInboundMessage(session, from, text, whatsappMessageId, rawPayload) {
+  try {
+    const message = await Message.create({
+      session: session._id,
+      direction: 'inbound',
+      type: 'text',
+      body: text,
+      whatsappMessageId,
+      from,
+      rawPayload: rawPayload ? {
+        messageId: rawPayload.messageId,
+        timestamp: rawPayload.timestamp,
+        type: rawPayload.type
+      } : null
+    });
+    
+    return message;
+  } catch (error) {
+    console.error('❌ Error saving inbound message:', error);
+    throw error;
+  }
+}
+
+async function saveOutboundMessage(session, to, messageKey, messageText, whatsappMessageId) {
+  try {
+    const message = await Message.create({
+      session: session._id,
+      direction: 'outbound',
+      type: 'text',
+      body: messageText,
+      whatsappMessageId,
+      to
+    });
+    
+    return message;
+  } catch (error) {
+    console.error('❌ Error saving outbound message:', error);
+  }
+}
+
+async function sendAndSaveMessage(session, recipientPhone, messageKey, params, language) {
+  const messageText = getMessage(language, messageKey, params);
+  const result = await sendTextMessage(recipientPhone, messageKey, params, language);
+  
+  await saveOutboundMessage(
+    session,
+    recipientPhone,
+    messageKey,
+    messageText,
+    result.messageId
+  );
+  
+  return result;
+}
+
+function isSessionExpired(session) {
+  const now = new Date();
+  const lastInteraction = new Date(session.lastInteractionAt);
+  const diffMinutes = (now - lastInteraction) / (1000 * 60);
+  
+  return diffMinutes > SESSION_TTL_MINUTES;
+}
+
+async function getOrCreateSession(user) {
+  let session = await Session.findActiveByUser(user._id);
+  
+  if (session && isSessionExpired(session)) {
+    console.log(`⏰ Session expired for user ${user.phone}, closing and creating new session`);
+    session.markClosed('expired');
+    await session.save();
+    session = null;
+  }
+  
+  if (!session) {
+    console.log(`📝 Creating new session for user ${user.phone}`);
+    
+    // Check if user has saved vehicles
+    const hasLastVehicle = user.lastUsedVehiclePlate && 
+                          user.vehicles && 
+                          user.vehicles.find(v => v.plate === user.lastUsedVehiclePlate);
+    
+    let initialState = STATE_AWAITING_PLATE;
+    
+    if (hasLastVehicle) {
+      console.log(`🚗 User has saved vehicle ${user.lastUsedVehiclePlate}, starting in AWAITING_VEHICLE_CHOICE`);
+      initialState = STATE_AWAITING_VEHICLE_CHOICE;
+    } else {
+      console.log(`📝 No saved vehicles, starting in AWAITING_PLATE`);
+    }
+    
+    session = await Session.create({
+      user: user._id,
+      state: initialState,
+      status: 'active'
+    });
+  }
+  
+  return session;
+}
+
+async function handleAwaitingPlateState(session, user, text, from) {
+  const validation = isValidIsraeliPlate(text);
+  
+  if (!validation.valid) {
+    console.log(`❌ Invalid plate received: ${text}`);
+    await sendAndSaveMessage(session, from, 'invalidPlate', {}, user.language);
+    
+    return {
+      stateChanged: false,
+      action: 'invalid_plate'
+    };
+  }
+  
+  console.log(`✅ Valid plate received: ${validation.normalized}`);
+  
+  await sendAndSaveMessage(session, from, 'checkingVehicle', {}, user.language);
+  
+  const vehicleResult = await fetchVehicleByPlate(validation.normalized);
+  
+  console.log(`🚗 Vehicle lookup result`, { 
+    userId: user._id, 
+    sessionId: session._id, 
+    found: vehicleResult.found, 
+    plate: validation.normalized 
+  });
+  
+  if (!vehicleResult.found) {
+    console.log(`❌ Vehicle not found in government database: ${validation.normalized}`);
+    await sendAndSaveMessage(session, from, 'vehicleNotFound', {}, user.language);
+    
+    return {
+      stateChanged: false,
+      action: 'vehicle_not_found',
+      plate: validation.normalized
+    };
+  }
+  
+  console.log(`✅ Vehicle found: ${vehicleResult.data.make} ${vehicleResult.data.model}`);
+  
+  session.licensePlate = validation.normalized;
+  session.vehicleMake = vehicleResult.data.make || null;
+  session.vehicleModel = vehicleResult.data.model || null;
+  session.vehicleYear = vehicleResult.data.year || null;
+  session.vehicleColor = vehicleResult.data.color || null;
+  session.state = STATE_AWAITING_PART;
+  
+  // Save vehicle to user's vehicles array
+  user.upsertVehicle({
+    plate: validation.normalized,
+    make: vehicleResult.data.make,
+    model: vehicleResult.data.model,
+    year: vehicleResult.data.year,
+    color: vehicleResult.data.color,
+    isActiveData: vehicleResult.source === 'active'
+  });
+  
+  await user.save();
+  
+  // Build vehicle details block without empty lines
+  const detailsBlock = buildVehicleDetailsBlock({
+    plate: validation.normalized,
+    make: session.vehicleMake,
+    model: session.vehicleModel,
+    year: session.vehicleYear,
+    color: session.vehicleColor
+  });
+  
+  await sendAndSaveMessage(session, from, 'vehicleFound', {
+    detailsBlock
+  }, user.language);
+  
+  await sendAndSaveMessage(session, from, 'askPart', {}, user.language);
+  
+  return {
+    stateChanged: true,
+    action: 'vehicle_found',
+    plate: validation.normalized,
+    vehicleData: vehicleResult.data
+  };
+}
+
+async function handleAwaitingPartState(session, user, text, from) {
+  if (!text || text.trim().length === 0) {
+    await sendAndSaveMessage(session, from, 'didNotUnderstand', {}, user.language);
+    return {
+      stateChanged: false,
+      action: 'empty_text'
+    };
+  }
+  
+  const cleanText = text.trim();
+  console.log(`📝 Part description received: ${cleanText.substring(0, 50)}...`);
+  
+  // Update session with part description
+  session.partDescription = cleanText;
+  
+  // Send confirmation to user
+  await sendAndSaveMessage(session, from, 'partReceived', {}, user.language);
+  
+  // Create internal PartRequest record
+  // Build vehicle snapshot from session data (preferred) or user data (fallback)
+  const plate = session.licensePlate || user.lastUsedVehiclePlate || 'UNKNOWN';
+  
+  // Prefer session vehicle data, fallback to user's last vehicle if needed
+  let vehicleSnapshot = {
+    plate,
+    make: session.vehicleMake || null,
+    model: session.vehicleModel || null,
+    year: session.vehicleYear || null,
+    color: session.vehicleColor || null,
+    isActiveData: true // Default assumption; could be tracked more precisely
+  };
+  
+  // If session doesn't have vehicle data, try to get it from user's vehicles
+  if (!session.vehicleMake && !session.vehicleModel && user.lastUsedVehiclePlate) {
+    const userVehicle = user.vehicles?.find(v => v.plate === user.lastUsedVehiclePlate);
+    if (userVehicle) {
+      vehicleSnapshot = {
+        plate: userVehicle.plate,
+        make: userVehicle.make || null,
+        model: userVehicle.model || null,
+        year: userVehicle.year || null,
+        color: userVehicle.color || null,
+        isActiveData: userVehicle.isActiveData !== undefined ? userVehicle.isActiveData : true
+      };
+    }
+  }
+  
+  try {
+    // Create PartRequest record
+    // Note: For simplicity, we create one PartRequest per part description.
+    // If user sends multiple messages in AWAITING_PART, each creates a new request.
+    const now = new Date();
+    const partRequest = await PartRequest.create({
+      user: user._id,
+      session: session._id,
+      vehicle: vehicleSnapshot,
+      partDescription: cleanText,
+      origin: 'whatsapp',
+      status: 'pending',
+      // Phase 5: Support tracking timestamps
+      lastBotInteractionAt: now,
+      lastUserMessageAt: now,
+      hasUnreadAfterBot: false
+    });
+    
+    console.log(`✅ PartRequest created: ${partRequest._id}`);
+    
+    // Trigger internal notifications (non-blocking)
+    // If notification fails, we log but don't affect user flow
+    notifyNewPartRequest(partRequest, user, session).catch(error => {
+      console.error(`❌ Error in notification service:`, error.message);
+    });
+    
+  } catch (error) {
+    console.error(`❌ Error creating PartRequest:`, error.message);
+    // Don't throw - user already got confirmation, this is internal tracking only
+  }
+  
+  return {
+    stateChanged: false,
+    action: 'part_received',
+    partDescription: cleanText
+  };
+}
+
+/**
+ * Handles AWAITING_VEHICLE_CHOICE state.
+ * User can reply 1 to reuse last vehicle or 2 to change car.
+ */
+async function handleAwaitingVehicleChoice(session, user, text, from) {
+  const normalizedText = text.trim().toLowerCase();
+  
+  if (normalizedText === '1') {
+    // Reuse last vehicle
+    const vehicle = user.vehicles.find(v => v.plate === user.lastUsedVehiclePlate);
+    
+    if (!vehicle) {
+      console.warn(`⚠️  Last vehicle ${user.lastUsedVehiclePlate} not found in user vehicles, falling back to AWAITING_PLATE`);
+      session.state = STATE_AWAITING_PLATE;
+      await session.save();
+      await sendAndSaveMessage(session, from, 'welcome', {}, user.language);
+      
+      return {
+        stateChanged: true,
+        action: 'no_vehicle_fallback'
+      };
+    }
+    
+    console.log(`✅ User chose to reuse vehicle: ${vehicle.plate}`);
+    
+    // Copy vehicle data into session
+    session.licensePlate = vehicle.plate;
+    session.vehicleMake = vehicle.make || null;
+    session.vehicleModel = vehicle.model || null;
+    session.vehicleYear = vehicle.year || null;
+    session.vehicleColor = vehicle.color || null;
+    session.state = STATE_AWAITING_PART;
+    
+    // Update lastUsedAt
+    vehicle.lastUsedAt = new Date();
+    await user.save();
+    
+    // Build vehicle details block
+    const detailsBlock = buildVehicleDetailsBlock({
+      plate: vehicle.plate,
+      make: vehicle.make,
+      model: vehicle.model,
+      year: vehicle.year,
+      color: vehicle.color
+    });
+    
+    // Send vehicleFound + askPart
+    await sendAndSaveMessage(session, from, 'vehicleFound', {
+      detailsBlock
+    }, user.language);
+    
+    await sendAndSaveMessage(session, from, 'askPart', {}, user.language);
+    
+    return {
+      stateChanged: true,
+      action: 'vehicle_reused',
+      plate: vehicle.plate
+    };
+  }
+  
+  if (normalizedText === '2') {
+    // Change vehicle: go to AWAITING_PLATE
+    console.log(`🔄 User chose to change vehicle`);
+    session.state = STATE_AWAITING_PLATE;
+    await session.save();
+    
+    await sendAndSaveMessage(session, from, 'welcome', {}, user.language);
+    
+    return {
+      stateChanged: true,
+      action: 'change_vehicle'
+    };
+  }
+  
+  // Invalid input
+  console.log(`⚠️  Invalid vehicle choice input: ${text}`);
+  await sendAndSaveMessage(session, from, 'vehicleChoiceInvalid', {}, user.language);
+  
+  return {
+    stateChanged: false,
+    action: 'invalid_choice'
+  };
+}
+
+export async function handleIncomingTextMessage({ from, text, whatsappMessageId, rawPayload }) {
+  try {
+    console.log(`💬 Processing text message from ${from}: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`);
+    
+    const user = await User.findOrCreateByPhone(from);
+    const session = await getOrCreateSession(user);
+    
+    // Check if this is a brand new session in AWAITING_VEHICLE_CHOICE state
+    // If so, we need to send the vehicle choice interactive buttons
+    const isNewVehicleChoiceSession = session.state === STATE_AWAITING_VEHICLE_CHOICE && 
+                                      !session.licensePlate;
+    
+    if (isNewVehicleChoiceSession) {
+      const vehicle = user.vehicles.find(v => v.plate === user.lastUsedVehiclePlate);
+      
+      if (vehicle) {
+        const detailsBlock = buildVehicleDetailsBlock({
+          plate: vehicle.plate,
+          make: vehicle.make,
+          model: vehicle.model,
+          year: vehicle.year,
+          color: vehicle.color
+        });
+        
+        // Send interactive buttons instead of plain text
+        const result = await sendVehicleChoiceMessage({
+          to: from,
+          lang: user.language || 'he',
+          detailsBlock
+        });
+        
+        // Persist outbound message for audit trail
+        if (result.success) {
+          await saveOutboundMessage(
+            session,
+            from,
+            'reuseVehicleQuestion',
+            result.bodyText || detailsBlock,
+            result.messageId
+          );
+        }
+      }
+    }
+    
+    session.lastInteractionAt = new Date();
+    
+    await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+    
+    let result = { stateChanged: false };
+    
+    switch (session.state) {
+      case STATE_AWAITING_PLATE:
+        result = await handleAwaitingPlateState(session, user, text, from);
+        break;
+      
+      case STATE_AWAITING_VEHICLE_CHOICE:
+        result = await handleAwaitingVehicleChoice(session, user, text, from);
+        break;
+        
+      case STATE_AWAITING_PART:
+        result = await handleAwaitingPartState(session, user, text, from);
+        break;
+        
+      case STATE_COMPLETED:
+        console.log('🔄 Session completed, creating new session');
+        session.markClosed('completed');
+        await session.save();
+        
+        const newSession = await Session.create({
+          user: user._id,
+          state: STATE_AWAITING_PLATE,
+          status: 'active'
+        });
+        
+        await sendAndSaveMessage(newSession, from, 'welcome', {}, user.language);
+        
+        result = {
+          stateChanged: true,
+          action: 'session_restarted',
+          newSessionId: newSession._id
+        };
+        
+        await newSession.save();
+        
+        return {
+          userId: user._id,
+          sessionId: newSession._id,
+          state: newSession.state,
+          actions: [result.action]
+        };
+        
+      default:
+        console.warn(`⚠️  Unknown state: ${session.state}`);
+        await sendAndSaveMessage(session, from, 'didNotUnderstand', {}, user.language);
+        result = {
+          stateChanged: false,
+          action: 'unknown_state'
+        };
+    }
+    
+    await session.save();
+    
+    console.log(`✅ Conversation handled - State: ${session.state}, Action: ${result.action}`);
+    
+    return {
+      userId: user._id,
+      sessionId: session._id,
+      state: session.state,
+      actions: [result.action]
+    };
+    
+  } catch (error) {
+    console.error('❌ Error in handleIncomingTextMessage:', error);
+    throw error;
+  }
+}
+
+export async function handleNewUserFirstMessage(from, whatsappMessageId, rawPayload) {
+  try {
+    const user = await User.findOrCreateByPhone(from);
+    const session = await getOrCreateSession(user);
+    
+    await sendAndSaveMessage(session, from, 'welcome', {}, user.language);
+    
+    await session.save();
+    
+    return {
+      userId: user._id,
+      sessionId: session._id,
+      state: session.state,
+      actions: ['welcome_sent']
+    };
+  } catch (error) {
+    console.error('❌ Error in handleNewUserFirstMessage:', error);
+    throw error;
+  }
+}
+
+export default {
+  handleIncomingTextMessage,
+  handleNewUserFirstMessage
+};
+

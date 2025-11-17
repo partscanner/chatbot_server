@@ -1,0 +1,23 @@
+{
+  "welcome": "Hello! 👋\nI'm here to help you find spare parts for your vehicle.\n\nPlease send me your vehicle license plate number (7 digits).",
+  "invalidPlate": "❌ Invalid license plate number.\nPlease send 7 digits only.",
+  "plateReceived": "✅ Thank you! I received the license plate: {plate}",
+  "checkingVehicle": "🔍 Checking your vehicle...\nJust a moment!",
+  "vehicleNotFound": "❌ Sorry, I couldn't find this vehicle in the system.\n\nThe license plate might be incorrect or the vehicle is not registered in the government database.\n\nPlease try again or contact our support.",
+  "vehicleFound": "✅ Found your vehicle!\n\n{detailsBlock}\n\nWhat part are you looking for?",
+  "reuseVehicleQuestion": "We already have this vehicle saved for you:\n\n{detailsBlock}",
+  "reuseVehicleButtonUseSame": "Search parts for this car",
+  "reuseVehicleButtonChange": "Change vehicle",
+  "vehicleChoiceInvalid": "Please use the buttons below to choose whether to use this car or change to a different one.",
+  "askPart": "What spare part do you need? 🔧\n\nDescribe the part in words or send a photo.",
+  "partReceived": "✅ Got your request!\n\nI'm transferring you to our specialist who will contact you shortly.\n\nThank you! 😊",
+  "handoffInfo": "📞 Our specialist will contact you soon.\n\nYour details have been saved in the system.\nEstimated wait time: 10-30 minutes.",
+  "sessionExpired": "⏰ Your session has expired.\n\nIf you still need help, please send your vehicle license plate number again.",
+  "photoReceived": "📸 Photo received!\n\nThank you, I'm forwarding the details to our specialist.",
+  "didNotUnderstand": "🤔 Sorry, I didn't understand.\n\nPlease send:\n• License plate number (7 digits)\n• Description of the part you're looking for\n• Photo of the part",
+  "error": "❌ Oops! Something went wrong.\n\nPlease try again later or contact our support.",
+  "serverError": "❌ Server error.\n\nOur server encountered an issue. We're working on it.\nMeanwhile, please try again in a few minutes.",
+  "maintenanceMode": "🔧 Our server is in maintenance mode.\n\nWe'll be back soon! Thank you for your patience.",
+  "helpCommand": "ℹ️ How can I help?\n\n1️⃣ Send license plate number (7 digits)\n2️⃣ Describe the part you're looking for\n3️⃣ Send a photo of the part\n\nOur specialists will help you find what you need! 🚗"
+}
+
