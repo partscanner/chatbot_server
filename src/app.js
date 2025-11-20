@@ -1,7 +1,9 @@
 import express from 'express';
 import whatsappRoutes from './routes/whatsapp.routes.js';
 import adminPartRequestsRoutes from './routes/admin.partRequests.routes.js';
+import debugRoutes from './routes/debug.routes.js';
 import { adminAuth } from './middleware/adminAuth.js';
+import config from './config/env.js';
 
 const app = express();
 
@@ -21,6 +23,12 @@ app.use('/whatsapp', whatsappRoutes);
 
 // Admin API routes (protected by adminAuth middleware)
 app.use('/admin/part-requests', adminAuth, adminPartRequestsRoutes);
+
+// Debug routes (only available in development)
+if (config.nodeEnv === 'development') {
+  app.use('/debug', debugRoutes);
+  console.log('🧪 Debug routes enabled at /debug/*');
+}
 
 app.use((req, res) => {
   res.status(404).json({

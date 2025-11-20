@@ -1,0 +1,2 @@
+{"success":false,"error":"Destination phone number is required. Provide \"to\" in request body or set TEST_WHATSAPP_TO environment variable."}
+HTTP_STATUS:400

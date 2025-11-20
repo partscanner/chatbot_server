@@ -18,6 +18,7 @@
   "error": "❌ Oops! Something went wrong.\n\nPlease try again later or contact our support.",
   "serverError": "❌ Server error.\n\nOur server encountered an issue. We're working on it.\nMeanwhile, please try again in a few minutes.",
   "maintenanceMode": "🔧 Our server is in maintenance mode.\n\nWe'll be back soon! Thank you for your patience.",
-  "helpCommand": "ℹ️ How can I help?\n\n1️⃣ Send license plate number (7 digits)\n2️⃣ Describe the part you're looking for\n3️⃣ Send a photo of the part\n\nOur specialists will help you find what you need! 🚗"
+  "helpCommand": "ℹ️ How can I help?\n\n1️⃣ Send license plate number (7 digits)\n2️⃣ Describe the part you're looking for\n3️⃣ Send a photo of the part\n\nOur specialists will help you find what you need! 🚗",
+  "debugTest": "🧪 This is a test message from the WhatsApp Chatbot Part Scanner API.\n\nIf you received this message, the integration is working correctly!"
 }
 
