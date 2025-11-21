@@ -94,7 +94,11 @@ const config = {
   govApi: {
     baseUrl: process.env.GOV_API_BASE_URL,
     resourceId: process.env.GOV_RESOURCE_ID,
-    resourceIdInactiveWithData: process.env.GOV_RESOURCE_ID_INACTIVE_WITH_DATA || null
+    resourceIdInactiveWithData: process.env.GOV_RESOURCE_ID_INACTIVE_WITH_DATA || null,
+    timeoutMs: parseInt(process.env.GOV_API_TIMEOUT_MS || '10000', 10),
+    retries: parseInt(process.env.GOV_API_RETRIES || '2', 10),
+    baseDelayMs: parseInt(process.env.GOV_API_BASE_DELAY_MS || '1000', 10),
+    enabled: process.env.GOV_API_ENABLED !== 'false'
   },
   smtp: {
     host: process.env.SMTP_HOST || 'localhost',

@@ -6,16 +6,10 @@ import assert from 'node:assert';
  * 
  * Tests the active+fallback logic and error handling.
  * Uses Node.js built-in test runner (node:test) available in Node 18+.
+ * 
+ * Note: These tests use the real config from .env but mock fetch() to avoid actual API calls.
+ * The GOV_API_* environment variables should be set in .env for tests to pass.
  */
-
-// Mock the config module
-const mockConfig = {
-  govApi: {
-    baseUrl: 'https://test-api.example.com/datastore_search',
-    resourceId: 'active-resource-id-12345',
-    resourceIdInactiveWithData: 'inactive-resource-id-67890'
-  }
-};
 
 // Store original fetch
 let originalFetch;
@@ -86,7 +80,7 @@ describe('vehicle.service.js', () => {
             records: [{
               mispar_rechev: '1234567',
               tozeret_nm: 'Toyota',
-              kinuy_mishari: 'Corolla',
+              kinuy_mishari: 'Toyota Corolla',
               shnat_yitzur: '2018',
               tzeva_rechev: 'White'
             }]
@@ -101,9 +95,9 @@ describe('vehicle.service.js', () => {
       
       assert.strictEqual(result.found, true, 'Vehicle should be found');
       assert.strictEqual(result.source, 'active', 'Source should be active');
-      assert.strictEqual(result.data.make, 'Toyota', 'Make should match');
+      assert.strictEqual(result.data.make, 'TOYOTA', 'Make should match (uppercase)');
       assert.strictEqual(result.data.model, 'Corolla', 'Model should match');
-      assert.strictEqual(result.data.year, '2018', 'Year should match');
+      assert.strictEqual(result.data.year, 2018, 'Year should match (as number)');
       assert.strictEqual(result.data.color, 'White', 'Color should match');
       assert.strictEqual(mockFetchCalls.length, 1, 'Should make exactly 1 API call');
     });
@@ -144,7 +138,7 @@ describe('vehicle.service.js', () => {
             records: [{
               mispar_rechev: '8888888',
               tozeret_nm: 'Honda',
-              kinuy_mishari: 'Civic',
+              kinuy_mishari: 'Honda Civic',
               shnat_yitzur: '2015',
               tzeva_rechev: 'Blue'
             }]
@@ -158,7 +152,7 @@ describe('vehicle.service.js', () => {
       
       assert.strictEqual(result.found, true, 'Vehicle should be found');
       assert.strictEqual(result.source, 'inactive', 'Source should be inactive');
-      assert.strictEqual(result.data.make, 'Honda', 'Make should match');
+      assert.strictEqual(result.data.make, 'HONDA', 'Make should match (uppercase)');
       assert.strictEqual(result.data.model, 'Civic', 'Model should match');
       assert.strictEqual(mockFetchCalls.length, 2, 'Should make 2 API calls (active + inactive)');
     });
@@ -240,7 +234,7 @@ describe('vehicle.service.js', () => {
             records: [{
               mispar_rechev: '7777777',
               tozeret_nm: 'Mazda',
-              kinuy_mishari: 'CX-5',
+              kinuy_mishari: 'Mazda CX-5',
               shnat_yitzur: '2020',
               tzeva_rechev: 'Red'
             }]
@@ -254,7 +248,7 @@ describe('vehicle.service.js', () => {
       
       assert.strictEqual(result.found, true, 'Should still find vehicle in fallback');
       assert.strictEqual(result.source, 'inactive', 'Source should be inactive');
-      assert.strictEqual(result.data.make, 'Mazda', 'Make should match');
+      assert.strictEqual(result.data.make, 'MAZDA', 'Make should match (uppercase)');
     });
     
     it('should return not found when both datasets error', async () => {
@@ -299,7 +293,7 @@ describe('vehicle.service.js', () => {
             records: [{
               mispar_rechev: '5555555',
               tozeret_nm: 'Kia',
-              kinuy_mishari: 'Sportage',
+              kinuy_mishari: 'Kia Sportage',
               shnat_yitzur: '2019',
               tzeva_rechev: 'Black'
             }]
