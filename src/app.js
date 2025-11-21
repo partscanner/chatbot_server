@@ -1,6 +1,7 @@
 import express from 'express';
 import whatsappRoutes from './routes/whatsapp.routes.js';
 import adminPartRequestsRoutes from './routes/admin.partRequests.routes.js';
+import humanReplyRoutes from './routes/human.reply.routes.js';
 import debugRoutes from './routes/debug.routes.js';
 import { adminAuth } from './middleware/adminAuth.js';
 import config from './config/env.js';
@@ -21,8 +22,18 @@ app.get('/health', (req, res) => {
 
 app.use('/whatsapp', whatsappRoutes);
 
+// Alias for Twilio webhook (for backward compatibility)
+// Twilio console expects: POST /webhooks/twilio/whatsapp
+// But our main webhook is at: POST /whatsapp/webhook
+// This alias redirects Twilio requests to the main webhook handler
+app.use('/webhooks/twilio/whatsapp', whatsappRoutes);
+
 // Admin API routes (protected by adminAuth middleware)
 app.use('/admin/part-requests', adminAuth, adminPartRequestsRoutes);
+
+// Human agent reply API (protected by adminAuth middleware)
+app.use('/api/human', humanReplyRoutes);
+console.log('🤝 Human reply API enabled at /api/human/*');
 
 // Debug routes (only available in development)
 if (config.nodeEnv === 'development') {

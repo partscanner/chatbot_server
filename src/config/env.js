@@ -7,25 +7,61 @@ const __dirname = dirname(__filename);
 
 dotenv.config({ path: join(__dirname, '../../.env') });
 
-const requiredEnvVars = [
+// Messaging provider selection (default to 'meta' for backward compatibility)
+const messagingProvider = process.env.MESSAGING_PROVIDER || 'meta';
+
+// Common required variables (needed regardless of provider)
+const commonRequiredVars = [
   'MONGODB_URI',
-  'WHATSAPP_ACCESS_TOKEN',
-  'WHATSAPP_PHONE_NUMBER_ID',
-  'META_VERIFY_TOKEN',
   'GOV_API_BASE_URL',
   'GOV_RESOURCE_ID'
 ];
 
+// Meta WhatsApp Cloud API specific variables
+const metaRequiredVars = [
+  'WHATSAPP_ACCESS_TOKEN',
+  'WHATSAPP_PHONE_NUMBER_ID',
+  'META_VERIFY_TOKEN'
+];
+
+// Twilio WhatsApp API specific variables
+const twilioRequiredVars = [
+  'TWILIO_ACCOUNT_SID',
+  'TWILIO_AUTH_TOKEN',
+  'TWILIO_WHATSAPP_NUMBER'
+];
+
 function validateEnv() {
+  // Validate MESSAGING_PROVIDER value
+  if (!['meta', 'twilio'].includes(messagingProvider)) {
+    console.error('❌ Invalid MESSAGING_PROVIDER value:', messagingProvider);
+    console.error('   Valid values are: "meta" or "twilio"');
+    console.error('\nPlease check your .env file and set MESSAGING_PROVIDER correctly.');
+    console.error('See .env.example for reference.\n');
+    process.exit(1);
+  }
+
+  // Build list of required variables based on selected provider
+  let requiredEnvVars = [...commonRequiredVars];
+  
+  if (messagingProvider === 'meta') {
+    requiredEnvVars = [...requiredEnvVars, ...metaRequiredVars];
+  } else if (messagingProvider === 'twilio') {
+    requiredEnvVars = [...requiredEnvVars, ...twilioRequiredVars];
+  }
+
+  // Check for missing required variables
   const missing = requiredEnvVars.filter(varName => !process.env[varName]);
   
   if (missing.length > 0) {
-    console.error('❌ Missing required environment variables:');
+    console.error(`❌ Missing required environment variables for provider "${messagingProvider}":`);
     missing.forEach(varName => console.error(`   - ${varName}`));
     console.error('\nPlease check your .env file and ensure all required variables are set.');
     console.error('See .env.example for reference.\n');
     process.exit(1);
   }
+
+  console.log(`✅ Environment validated for messaging provider: ${messagingProvider}`);
 }
 
 validateEnv();
@@ -33,14 +69,28 @@ validateEnv();
 const config = {
   port: parseInt(process.env.PORT || '3000', 10),
   nodeEnv: process.env.NODE_ENV || 'development',
+  
+  // Messaging provider selection
+  messagingProvider,
+  
   mongodb: {
     uri: process.env.MONGODB_URI
   },
+  
+  // Meta WhatsApp Cloud API configuration
   whatsapp: {
     accessToken: process.env.WHATSAPP_ACCESS_TOKEN,
     phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID,
     verifyToken: process.env.META_VERIFY_TOKEN
   },
+  
+  // Twilio WhatsApp API configuration
+  twilio: {
+    accountSid: process.env.TWILIO_ACCOUNT_SID || null,
+    authToken: process.env.TWILIO_AUTH_TOKEN || null,
+    whatsappNumber: process.env.TWILIO_WHATSAPP_NUMBER || null
+  },
+  
   govApi: {
     baseUrl: process.env.GOV_API_BASE_URL,
     resourceId: process.env.GOV_RESOURCE_ID,

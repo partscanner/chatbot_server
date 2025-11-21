@@ -1,25 +1,19 @@
-import whatsappConfig from '../config/whatsapp.js';
-import { parseWhatsAppWebhook, isValidWebhookPayload } from '../utils/webhookParser.js';
-import { markMessageAsRead } from '../services/whatsapp.service.js';
+import messagingProvider from '../config/whatsapp.js';
 import { handleIncomingTextMessage } from '../services/conversation.service.js';
 
 export async function verifyWebhook(req, res) {
   try {
-    const mode = req.query['hub.mode'];
-    const token = req.query['hub.verify_token'];
-    const challenge = req.query['hub.challenge'];
-
-    console.log('🔐 Webhook verification request received');
-    console.log(`   Mode: ${mode}`);
-    console.log(`   Token: ${token ? '***' : 'missing'}`);
-    console.log(`   Challenge: ${challenge ? 'present' : 'missing'}`);
-
-    if (mode === 'subscribe' && token === whatsappConfig.verifyToken) {
-      console.log('✅ Webhook verification successful');
-      return res.status(200).send(challenge);
+    // Delegate to the messaging provider's verification logic
+    const handled = messagingProvider.verifyWebhook(req, res);
+    
+    // If provider handled the request (sent response), we're done
+    if (handled) {
+      return;
     }
-
-    console.warn('⚠️  Webhook verification failed: token mismatch or invalid mode');
+    
+    // If provider didn't handle it, send a generic 403 response
+    // This shouldn't normally happen for Meta, but provides a fallback
+    console.warn('⚠️  Webhook verification not handled by provider');
     return res.status(403).json({
       error: 'Forbidden',
       message: 'Webhook verification failed'
@@ -38,14 +32,11 @@ export async function handleWebhook(req, res) {
   try {
     const body = req.body;
 
-    if (!isValidWebhookPayload(body)) {
-      console.warn('⚠️  Invalid webhook payload received');
-      return res.status(200).json({ status: 'ignored' });
-    }
+    // Parse webhook using the messaging provider
+    const messages = messagingProvider.parseWebhook(body);
 
+    // Always send 200 OK response immediately (webhook best practice)
     res.status(200).json({ status: 'received' });
-
-    const messages = parseWhatsAppWebhook(body);
 
     if (messages.length === 0) {
       console.log('📭 No actionable messages in webhook');
@@ -58,7 +49,8 @@ export async function handleWebhook(req, res) {
       try {
         console.log(`📨 Message from ${message.from}: ${message.type === 'text' ? message.text : '[' + message.type + ']'}`);
 
-        await markMessageAsRead(message.messageId);
+        // Mark message as read using the provider
+        await messagingProvider.markMessageAsRead(message.messageId);
 
         if (message.type === 'text') {
           const result = await handleIncomingTextMessage({

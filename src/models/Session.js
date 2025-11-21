@@ -18,6 +18,12 @@ const sessionSchema = new mongoose.Schema({
     enum: ['AWAITING_PLATE', 'AWAITING_VEHICLE_CHOICE', 'AWAITING_PART', 'COMPLETED'],
     required: true
   },
+  mode: {
+    type: String,
+    enum: ['BOT', 'HUMAN'],
+    default: 'BOT',
+    index: true
+  },
   licensePlate: {
     type: String,
     default: null

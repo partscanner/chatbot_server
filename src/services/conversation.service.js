@@ -10,7 +10,7 @@ import {
   SESSION_TTL_MINUTES 
 } from './conversation.states.js';
 import { isValidIsraeliPlate } from '../utils/licensePlate.js';
-import { sendTextMessage, sendVehicleChoiceMessage } from './whatsapp.service.js';
+import messagingProvider from '../config/whatsapp.js';
 import { getMessage } from '../i18n/index.js';
 import { fetchVehicleByPlate } from './vehicle.service.js';
 import { notifyNewPartRequest } from './notification.service.js';
@@ -88,7 +88,7 @@ async function saveOutboundMessage(session, to, messageKey, messageText, whatsap
 
 async function sendAndSaveMessage(session, recipientPhone, messageKey, params, language) {
   const messageText = getMessage(language, messageKey, params);
-  const result = await sendTextMessage(recipientPhone, messageKey, params, language);
+  const result = await messagingProvider.sendTextMessage(recipientPhone, messageKey, params, language);
   
   await saveOutboundMessage(
     session,
@@ -294,6 +294,11 @@ async function handleAwaitingPartState(session, user, text, from) {
     
     console.log(`✅ PartRequest created: ${partRequest._id}`);
     
+    // Switch session to HUMAN mode after part request is created
+    // This stops automatic bot replies and lets human agents take over
+    session.mode = 'HUMAN';
+    console.log(`🤝 Session switched to HUMAN mode for user ${user.phone}`);
+    
     // Trigger internal notifications (non-blocking)
     // If notification fails, we log but don't affect user flow
     notifyNewPartRequest(partRequest, user, session).catch(error => {
@@ -403,6 +408,36 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
     const user = await User.findOrCreateByPhone(from);
     const session = await getOrCreateSession(user);
     
+    // If session is in HUMAN mode, only save the message without bot processing
+    if (session.mode === 'HUMAN') {
+      console.log(`🤝 Session in HUMAN mode - saving message for human agent review`);
+      
+      session.lastInteractionAt = new Date();
+      await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+      await session.save();
+      
+      // Update PartRequest with last user message timestamp
+      const partRequest = await PartRequest.findOne({
+        session: session._id,
+        status: { $in: ['pending', 'in_progress'] }
+      }).sort({ createdAt: -1 });
+      
+      if (partRequest) {
+        partRequest.lastUserMessageAt = new Date();
+        partRequest.hasUnreadAfterBot = true;
+        await partRequest.save();
+        console.log(`📝 Updated PartRequest ${partRequest._id} with user message`);
+      }
+      
+      return {
+        userId: user._id,
+        sessionId: session._id,
+        state: session.state,
+        mode: 'HUMAN',
+        actions: ['message_saved_for_human']
+      };
+    }
+    
     // Check if this is a brand new session in AWAITING_VEHICLE_CHOICE state
     // If so, we need to send the vehicle choice interactive buttons
     const isNewVehicleChoiceSession = session.state === STATE_AWAITING_VEHICLE_CHOICE && 
@@ -420,8 +455,8 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
           color: vehicle.color
         });
         
-        // Send interactive buttons instead of plain text
-        const result = await sendVehicleChoiceMessage({
+        // Send vehicle choice message (interactive buttons for Meta, text for Twilio)
+        const result = await messagingProvider.sendVehicleChoiceMessage({
           to: from,
           lang: user.language || 'he',
           detailsBlock
