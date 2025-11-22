@@ -24,6 +24,10 @@ const sessionSchema = new mongoose.Schema({
     default: 'BOT',
     index: true
   },
+  awaitingNewSessionConfirmation: {
+    type: Boolean,
+    default: false
+  },
   licensePlate: {
     type: String,
     default: null

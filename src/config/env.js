@@ -118,6 +118,10 @@ const config = {
   },
   admin: {
     apiToken: process.env.ADMIN_API_TOKEN || null
+  },
+  session: {
+    idleMinutes: parseInt(process.env.SESSION_IDLE_MINUTES || '60', 10),
+    maxAgeHours: parseInt(process.env.SESSION_MAX_AGE_HOURS || '24', 10)
   }
 };
 

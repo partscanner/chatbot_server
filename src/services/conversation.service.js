@@ -2,6 +2,7 @@ import User from '../models/User.js';
 import Session from '../models/Session.js';
 import Message from '../models/Message.js';
 import PartRequest from '../models/PartRequest.js';
+import config from '../config/env.js';
 import { 
   STATE_AWAITING_PLATE, 
   STATE_AWAITING_VEHICLE_CHOICE, 
@@ -14,6 +15,20 @@ import messagingProvider from '../config/whatsapp.js';
 import { getMessage } from '../i18n/index.js';
 import { fetchVehicleByPlate } from './vehicle.service.js';
 import { notifyNewPartRequest } from './notification.service.js';
+
+/**
+ * Checks if a text message is likely a license plate (7-8 digits only).
+ * @param {string} text - The message text
+ * @returns {boolean} True if the text contains only 7-8 digits
+ */
+function isLikelyLicensePlate(text) {
+  if (!text || typeof text !== 'string') {
+    return false;
+  }
+  
+  const digits = text.replace(/\D/g, '');
+  return digits.length >= 7 && digits.length <= 8;
+}
 
 /**
  * Builds a formatted vehicle details block without empty lines.
@@ -406,7 +421,8 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
     console.log(`💬 Processing text message from ${from}: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`);
     
     const user = await User.findOrCreateByPhone(from);
-    const session = await getOrCreateSession(user);
+    let session = await getOrCreateSession(user);
+    const isNewSession = !session.licensePlate && session.state === STATE_AWAITING_PLATE;
     
     // If session is in HUMAN mode, only save the message without bot processing
     if (session.mode === 'HUMAN') {
@@ -438,6 +454,184 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
       };
     }
     
+    // ===============================================
+    // INACTIVITY / SESSION RESET LOGIC (STEP 4)
+    // ===============================================
+    const now = new Date();
+    const msSinceLast = now - new Date(session.updatedAt);
+    const idleMs = config.session.idleMinutes * 60 * 1000;
+    const maxMs = config.session.maxAgeHours * 60 * 60 * 1000;
+    
+    // Case 1: Session exceeded max age - force close and restart
+    if (msSinceLast > maxMs) {
+      console.log(`⏰ Session exceeded max age (${config.session.maxAgeHours}h) - closing and restarting`);
+      session.markClosed('max_age_exceeded');
+      await session.save();
+      
+      // Create new session
+      session = await Session.create({
+        user: user._id,
+        state: STATE_AWAITING_PLATE,
+        status: 'active',
+        mode: 'BOT',
+        awaitingNewSessionConfirmation: false
+      });
+      
+      // Treat this as first message
+      if (isLikelyLicensePlate(text)) {
+        console.log(`🚗 First message is license plate - processing directly`);
+        session.lastInteractionAt = now;
+        await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+        
+        const result = await handleAwaitingPlateState(session, user, text, from);
+        await session.save();
+        
+        return {
+          userId: user._id,
+          sessionId: session._id,
+          state: session.state,
+          mode: session.mode,
+          actions: [result.action]
+        };
+      } else {
+        console.log(`👋 First message is not license plate - sending greeting`);
+        await sendAndSaveMessage(session, from, 'welcomeFirstMessage', {}, user.language);
+        session.lastInteractionAt = now;
+        await session.save();
+        
+        return {
+          userId: user._id,
+          sessionId: session._id,
+          state: session.state,
+          mode: session.mode,
+          actions: ['welcome_sent']
+        };
+      }
+    }
+    
+    // Case 2: Session idle but not expired - ask if user wants to continue or restart
+    if (msSinceLast > idleMs && !session.awaitingNewSessionConfirmation) {
+      console.log(`⏰ Session idle for ${Math.round(msSinceLast / 60000)} minutes - asking user`);
+      await sendAndSaveMessage(session, from, 'sessionIdleQuestion', {}, user.language);
+      session.awaitingNewSessionConfirmation = true;
+      session.lastInteractionAt = now;
+      await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+      await session.save();
+      
+      return {
+        userId: user._id,
+        sessionId: session._id,
+        state: session.state,
+        mode: session.mode,
+        actions: ['session_idle_question_sent']
+      };
+    }
+    
+    // Case 3: User is answering the "continue or restart" question
+    if (session.awaitingNewSessionConfirmation) {
+      const answer = text.trim();
+      
+      if (answer === '1') {
+        console.log(`🔄 User chose to start new session`);
+        session.markClosed('user_requested_new');
+        await session.save();
+        
+        // Create new session
+        const newSession = await Session.create({
+          user: user._id,
+          state: STATE_AWAITING_PLATE,
+          status: 'active',
+          mode: 'BOT',
+          awaitingNewSessionConfirmation: false
+        });
+        
+        await sendAndSaveMessage(newSession, from, 'sessionRestartConfirm', {}, user.language);
+        await saveInboundMessage(newSession, from, text, whatsappMessageId, rawPayload);
+        newSession.lastInteractionAt = now;
+        await newSession.save();
+        
+        return {
+          userId: user._id,
+          sessionId: newSession._id,
+          state: newSession.state,
+          mode: newSession.mode,
+          actions: ['session_restarted']
+        };
+      } else if (answer === '2') {
+        console.log(`▶️  User chose to continue existing session`);
+        session.awaitingNewSessionConfirmation = false;
+        await sendAndSaveMessage(session, from, 'sessionContinueConfirm', {}, user.language);
+        await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+        session.lastInteractionAt = now;
+        await session.save();
+        
+        return {
+          userId: user._id,
+          sessionId: session._id,
+          state: session.state,
+          mode: session.mode,
+          actions: ['session_continued']
+        };
+      } else {
+        console.log(`⚠️  Invalid answer to session question - re-asking`);
+        await sendAndSaveMessage(session, from, 'sessionIdleInvalidAnswer', {}, user.language);
+        await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+        session.lastInteractionAt = now;
+        await session.save();
+        
+        return {
+          userId: user._id,
+          sessionId: session._id,
+          state: session.state,
+          mode: session.mode,
+          actions: ['invalid_session_answer']
+        };
+      }
+    }
+    
+    // ===============================================
+    // FIRST MESSAGE FLOW (STEP 3)
+    // ===============================================
+    // Check if this is the first message in a new session (no license plate set yet, in AWAITING_PLATE state)
+    if (isNewSession) {
+      console.log(`🆕 New session - checking if first message is license plate`);
+      
+      if (isLikelyLicensePlate(text)) {
+        console.log(`🚗 First message is license plate - processing directly`);
+        // Directly route to plate handling logic
+        session.lastInteractionAt = now;
+        await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+        
+        const result = await handleAwaitingPlateState(session, user, text, from);
+        await session.save();
+        
+        return {
+          userId: user._id,
+          sessionId: session._id,
+          state: session.state,
+          mode: session.mode,
+          actions: [result.action]
+        };
+      } else {
+        console.log(`👋 First message is not license plate - sending greeting`);
+        await sendAndSaveMessage(session, from, 'welcomeFirstMessage', {}, user.language);
+        session.lastInteractionAt = now;
+        await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
+        await session.save();
+        
+        return {
+          userId: user._id,
+          sessionId: session._id,
+          state: session.state,
+          mode: session.mode,
+          actions: ['welcome_sent']
+        };
+      }
+    }
+    
+    // ===============================================
+    // EXISTING BOT FLOW (unchanged)
+    // ===============================================
     // Check if this is a brand new session in AWAITING_VEHICLE_CHOICE state
     // If so, we need to send the vehicle choice interactive buttons
     const isNewVehicleChoiceSession = session.state === STATE_AWAITING_VEHICLE_CHOICE && 
@@ -475,7 +669,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
       }
     }
     
-    session.lastInteractionAt = new Date();
+    session.lastInteractionAt = now;
     
     await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
     
@@ -502,7 +696,9 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         const newSession = await Session.create({
           user: user._id,
           state: STATE_AWAITING_PLATE,
-          status: 'active'
+          status: 'active',
+          mode: 'BOT',
+          awaitingNewSessionConfirmation: false
         });
         
         await sendAndSaveMessage(newSession, from, 'welcome', {}, user.language);
@@ -519,6 +715,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
           userId: user._id,
           sessionId: newSession._id,
           state: newSession.state,
+          mode: newSession.mode,
           actions: [result.action]
         };
         
@@ -539,6 +736,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
       userId: user._id,
       sessionId: session._id,
       state: session.state,
+      mode: session.mode,
       actions: [result.action]
     };
     
