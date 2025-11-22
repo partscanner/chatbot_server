@@ -28,6 +28,11 @@ const sessionSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  language: {
+    type: String,
+    enum: ['he', 'en'],
+    default: 'he'
+  },
   licensePlate: {
     type: String,
     default: null
