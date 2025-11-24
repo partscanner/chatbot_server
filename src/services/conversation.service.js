@@ -17,6 +17,26 @@ import { fetchVehicleByPlate } from './vehicle.service.js';
 import { notifyNewPartRequest } from './notification.service.js';
 
 /**
+ * Default messenger implementation that uses the real messaging provider.
+ * This sends actual WhatsApp messages via Meta or Twilio.
+ * 
+ * Used by the standard webhook flow (/whatsapp/webhook).
+ */
+export const defaultMessenger = {
+  async sendText({ to, messageKey, params, language }) {
+    return messagingProvider.sendTextMessage(to, messageKey, params, language);
+  },
+  
+  async sendVehicleChoice({ to, language, detailsBlock }) {
+    return messagingProvider.sendVehicleChoiceMessage({ 
+      to, 
+      lang: language, 
+      detailsBlock 
+    });
+  }
+};
+
+/**
  * Checks if a text message is likely a license plate (7-8 digits only).
  * @param {string} text - The message text
  * @returns {boolean} True if the text contains only 7-8 digits
@@ -127,9 +147,14 @@ async function saveOutboundMessage(session, to, messageKey, messageText, whatsap
   }
 }
 
-async function sendAndSaveMessage(session, recipientPhone, messageKey, params, language) {
+async function sendAndSaveMessage(session, recipientPhone, messageKey, params, language, messenger = defaultMessenger) {
   const messageText = getMessage(language, messageKey, params);
-  const result = await messagingProvider.sendTextMessage(recipientPhone, messageKey, params, language);
+  const result = await messenger.sendText({
+    to: recipientPhone,
+    messageKey,
+    params,
+    language
+  });
   
   await saveOutboundMessage(
     session,
@@ -187,12 +212,12 @@ async function getOrCreateSession(user) {
   return session;
 }
 
-async function handleAwaitingPlateState(session, user, text, from) {
+async function handleAwaitingPlateState(session, user, text, from, messenger = defaultMessenger) {
   const validation = isValidIsraeliPlate(text);
   
   if (!validation.valid) {
     console.log(`❌ Invalid plate received: ${text}`);
-    await sendAndSaveMessage(session, from, 'invalidPlate', {}, session.language);
+    await sendAndSaveMessage(session, from, 'invalidPlate', {}, session.language, messenger);
     
     return {
       stateChanged: false,
@@ -202,7 +227,7 @@ async function handleAwaitingPlateState(session, user, text, from) {
   
   console.log(`✅ Valid plate received: ${validation.normalized}`);
   
-  await sendAndSaveMessage(session, from, 'checkingVehicle', {}, session.language);
+  await sendAndSaveMessage(session, from, 'checkingVehicle', {}, session.language, messenger);
   
   const vehicleResult = await fetchVehicleByPlate(validation.normalized);
   
@@ -215,7 +240,7 @@ async function handleAwaitingPlateState(session, user, text, from) {
   
   if (!vehicleResult.found) {
     console.log(`❌ Vehicle not found in government database: ${validation.normalized}`);
-    await sendAndSaveMessage(session, from, 'vehicleNotFound', {}, session.language);
+    await sendAndSaveMessage(session, from, 'vehicleNotFound', {}, session.language, messenger);
     
     return {
       stateChanged: false,
@@ -256,9 +281,9 @@ async function handleAwaitingPlateState(session, user, text, from) {
   
   await sendAndSaveMessage(session, from, 'vehicleFound', {
     detailsBlock
-  }, session.language);
+  }, session.language, messenger);
   
-  await sendAndSaveMessage(session, from, 'askPart', {}, session.language);
+  await sendAndSaveMessage(session, from, 'askPart', {}, session.language, messenger);
   
   return {
     stateChanged: true,
@@ -268,9 +293,9 @@ async function handleAwaitingPlateState(session, user, text, from) {
   };
 }
 
-async function handleAwaitingPartState(session, user, text, from) {
+async function handleAwaitingPartState(session, user, text, from, messenger = defaultMessenger) {
   if (!text || text.trim().length === 0) {
-    await sendAndSaveMessage(session, from, 'didNotUnderstand', {}, session.language);
+    await sendAndSaveMessage(session, from, 'didNotUnderstand', {}, session.language, messenger);
     return {
       stateChanged: false,
       action: 'empty_text'
@@ -284,7 +309,7 @@ async function handleAwaitingPartState(session, user, text, from) {
   session.partDescription = cleanText;
   
   // Send confirmation to user
-  await sendAndSaveMessage(session, from, 'partReceived', {}, session.language);
+  await sendAndSaveMessage(session, from, 'partReceived', {}, session.language, messenger);
   
   // Create internal PartRequest record
   // Build vehicle snapshot from session data (preferred) or user data (fallback)
@@ -362,7 +387,7 @@ async function handleAwaitingPartState(session, user, text, from) {
  * Handles AWAITING_VEHICLE_CHOICE state.
  * User can reply 1 to reuse last vehicle or 2 to change car.
  */
-async function handleAwaitingVehicleChoice(session, user, text, from) {
+async function handleAwaitingVehicleChoice(session, user, text, from, messenger = defaultMessenger) {
   const normalizedText = text.trim().toLowerCase();
   
   if (normalizedText === '1') {
@@ -373,7 +398,7 @@ async function handleAwaitingVehicleChoice(session, user, text, from) {
       console.warn(`⚠️  Last vehicle ${user.lastUsedVehiclePlate} not found in user vehicles, falling back to AWAITING_PLATE`);
       session.state = STATE_AWAITING_PLATE;
       await session.save();
-      await sendAndSaveMessage(session, from, 'welcome', {}, session.language);
+      await sendAndSaveMessage(session, from, 'welcome', {}, session.language, messenger);
       
       return {
         stateChanged: true,
@@ -407,9 +432,9 @@ async function handleAwaitingVehicleChoice(session, user, text, from) {
     // Send vehicleFound + askPart
     await sendAndSaveMessage(session, from, 'vehicleFound', {
       detailsBlock
-    }, session.language);
+    }, session.language, messenger);
     
-    await sendAndSaveMessage(session, from, 'askPart', {}, session.language);
+    await sendAndSaveMessage(session, from, 'askPart', {}, session.language, messenger);
     
     return {
       stateChanged: true,
@@ -424,7 +449,7 @@ async function handleAwaitingVehicleChoice(session, user, text, from) {
     session.state = STATE_AWAITING_PLATE;
     await session.save();
     
-    await sendAndSaveMessage(session, from, 'welcome', {}, session.language);
+    await sendAndSaveMessage(session, from, 'welcome', {}, session.language, messenger);
     
     return {
       stateChanged: true,
@@ -434,7 +459,7 @@ async function handleAwaitingVehicleChoice(session, user, text, from) {
   
   // Invalid input
   console.log(`⚠️  Invalid vehicle choice input: ${text}`);
-  await sendAndSaveMessage(session, from, 'vehicleChoiceInvalid', {}, session.language);
+  await sendAndSaveMessage(session, from, 'vehicleChoiceInvalid', {}, session.language, messenger);
   
   return {
     stateChanged: false,
@@ -442,7 +467,9 @@ async function handleAwaitingVehicleChoice(session, user, text, from) {
   };
 }
 
-export async function handleIncomingTextMessage({ from, text, whatsappMessageId, rawPayload }) {
+export async function handleIncomingTextMessage({ from, text, whatsappMessageId, rawPayload }, options = {}) {
+  const { messenger = defaultMessenger } = options;
+  
   try {
     console.log(`💬 Processing text message from ${from}: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`);
     
@@ -513,7 +540,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         session.lastInteractionAt = now;
         await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
         
-        const result = await handleAwaitingPlateState(session, user, text, from);
+        const result = await handleAwaitingPlateState(session, user, text, from, messenger);
         await session.save();
         
         return {
@@ -525,7 +552,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         };
       } else {
         console.log(`👋 First message is not license plate - sending greeting`);
-        await sendAndSaveMessage(session, from, 'welcomeFirstMessage', {}, session.language);
+        await sendAndSaveMessage(session, from, 'welcomeFirstMessage', {}, session.language, messenger);
         session.lastInteractionAt = now;
         await session.save();
         
@@ -542,7 +569,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
     // Case 2: Session idle but not expired - ask if user wants to continue or restart
     if (msSinceLast > idleMs && !session.awaitingNewSessionConfirmation) {
       console.log(`⏰ Session idle for ${Math.round(msSinceLast / 60000)} minutes - asking user`);
-      await sendAndSaveMessage(session, from, 'sessionIdleQuestion', {}, session.language);
+      await sendAndSaveMessage(session, from, 'sessionIdleQuestion', {}, session.language, messenger);
       session.awaitingNewSessionConfirmation = true;
       session.lastInteractionAt = now;
       await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
@@ -579,7 +606,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         
         console.log(`🌍 New session language detected: ${detectedLang}`);
         
-        await sendAndSaveMessage(newSession, from, 'sessionRestartConfirm', {}, detectedLang);
+        await sendAndSaveMessage(newSession, from, 'sessionRestartConfirm', {}, detectedLang, messenger);
         await saveInboundMessage(newSession, from, text, whatsappMessageId, rawPayload);
         newSession.lastInteractionAt = now;
         await newSession.save();
@@ -594,7 +621,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
       } else if (answer === '2') {
         console.log(`▶️  User chose to continue existing session`);
         session.awaitingNewSessionConfirmation = false;
-        await sendAndSaveMessage(session, from, 'sessionContinueConfirm', {}, session.language);
+        await sendAndSaveMessage(session, from, 'sessionContinueConfirm', {}, session.language, messenger);
         await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
         session.lastInteractionAt = now;
         await session.save();
@@ -608,7 +635,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         };
       } else {
         console.log(`⚠️  Invalid answer to session question - re-asking`);
-        await sendAndSaveMessage(session, from, 'sessionIdleInvalidAnswer', {}, session.language);
+        await sendAndSaveMessage(session, from, 'sessionIdleInvalidAnswer', {}, session.language, messenger);
         await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
         session.lastInteractionAt = now;
         await session.save();
@@ -636,7 +663,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         session.lastInteractionAt = now;
         await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
         
-        const result = await handleAwaitingPlateState(session, user, text, from);
+        const result = await handleAwaitingPlateState(session, user, text, from, messenger);
         await session.save();
         
         return {
@@ -648,7 +675,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         };
       } else {
         console.log(`👋 First message is not license plate - sending greeting`);
-        await sendAndSaveMessage(session, from, 'welcomeFirstMessage', {}, session.language);
+        await sendAndSaveMessage(session, from, 'welcomeFirstMessage', {}, session.language, messenger);
         session.lastInteractionAt = now;
         await saveInboundMessage(session, from, text, whatsappMessageId, rawPayload);
         await session.save();
@@ -684,9 +711,9 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         });
         
         // Send vehicle choice message (interactive buttons for Meta, text for Twilio)
-        const result = await messagingProvider.sendVehicleChoiceMessage({
+        const result = await messenger.sendVehicleChoice({
           to: from,
-          lang: session.language || 'he',
+          language: session.language || 'he',
           detailsBlock
         });
         
@@ -711,15 +738,15 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
     
     switch (session.state) {
       case STATE_AWAITING_PLATE:
-        result = await handleAwaitingPlateState(session, user, text, from);
+        result = await handleAwaitingPlateState(session, user, text, from, messenger);
         break;
       
       case STATE_AWAITING_VEHICLE_CHOICE:
-        result = await handleAwaitingVehicleChoice(session, user, text, from);
+        result = await handleAwaitingVehicleChoice(session, user, text, from, messenger);
         break;
         
       case STATE_AWAITING_PART:
-        result = await handleAwaitingPartState(session, user, text, from);
+        result = await handleAwaitingPartState(session, user, text, from, messenger);
         break;
         
       case STATE_COMPLETED:
@@ -735,7 +762,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
           awaitingNewSessionConfirmation: false
         });
         
-        await sendAndSaveMessage(newSession, from, 'welcome', {}, session.language);
+        await sendAndSaveMessage(newSession, from, 'welcome', {}, session.language, messenger);
         
         result = {
           stateChanged: true,
@@ -755,7 +782,7 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
         
       default:
         console.warn(`⚠️  Unknown state: ${session.state}`);
-        await sendAndSaveMessage(session, from, 'didNotUnderstand', {}, session.language);
+        await sendAndSaveMessage(session, from, 'didNotUnderstand', {}, session.language, messenger);
         result = {
           stateChanged: false,
           action: 'unknown_state'
@@ -780,12 +807,14 @@ export async function handleIncomingTextMessage({ from, text, whatsappMessageId,
   }
 }
 
-export async function handleNewUserFirstMessage(from, whatsappMessageId, rawPayload) {
+export async function handleNewUserFirstMessage(from, whatsappMessageId, rawPayload, options = {}) {
+  const { messenger = defaultMessenger } = options;
+  
   try {
     const user = await User.findOrCreateByPhone(from);
     const session = await getOrCreateSession(user);
     
-    await sendAndSaveMessage(session, from, 'welcome', {}, session.language);
+    await sendAndSaveMessage(session, from, 'welcome', {}, session.language, messenger);
     
     await session.save();
     
@@ -803,6 +832,7 @@ export async function handleNewUserFirstMessage(from, whatsappMessageId, rawPayl
 
 export default {
   handleIncomingTextMessage,
-  handleNewUserFirstMessage
+  handleNewUserFirstMessage,
+  defaultMessenger
 };
 

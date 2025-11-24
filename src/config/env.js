@@ -122,6 +122,9 @@ const config = {
   session: {
     idleMinutes: parseInt(process.env.SESSION_IDLE_MINUTES || '60', 10),
     maxAgeHours: parseInt(process.env.SESSION_MAX_AGE_HOURS || '24', 10)
+  },
+  studio: {
+    webhookSecret: process.env.STUDIO_WEBHOOK_SECRET || null
   }
 };
 
