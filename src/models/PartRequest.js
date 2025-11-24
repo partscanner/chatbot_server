@@ -50,7 +50,7 @@ const PartRequestSchema = new Schema({
   
   origin: {
     type: String,
-    enum: ['whatsapp'],
+    enum: ['whatsapp', 'admin', 'studio'],
     default: 'whatsapp'
   },
   

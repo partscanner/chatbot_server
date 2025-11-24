@@ -21,6 +21,17 @@ import { fetchVehicleByPlate } from './vehicle.service.js';
 import { isValidIsraeliPlate } from '../utils/licensePlate.js';
 
 /**
+ * Appends the restart hint to user-facing replies.
+ * @param {string} text - The reply text
+ * @param {string} lng - Language code
+ * @returns {string} Text with restart hint appended
+ */
+function withRestartHint(text, lng = 'he') {
+  const hint = getMessage(lng, 'restartHint', {});
+  return `${text}\n\n${hint}`;
+}
+
+/**
  * Loads or creates a user by phone number.
  * @param {string} phone - Normalized phone number
  * @returns {Promise<object>} User document
@@ -329,7 +340,7 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
     // Empty description, ask again
     const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
     
-    // Keep state
+    // Keep state - no restart hint for error messages
     return {
       reply,
       handoff: false,
@@ -339,19 +350,23 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build handoff message for human agent
+  // Build vehicle string for user-facing message
   const vehicle = user.lastVehicle || {};
   const vehicleDesc = [vehicle.make, vehicle.model, vehicle.year]
     .filter(Boolean)
     .join(' ');
   
+  // User-facing confirmation message
+  const userReply = getMessage(user.language || 'he', 'handoffUserConfirmation', {
+    part: partDescription,
+    vehicle: vehicleDesc || 'הרכב שלך'
+  });
+  
+  // Internal handoff message for human agents
   const handoffMessage = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
     `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
     `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
     `📱 לקוח: ${user.phone}`;
-  
-  // Send confirmation to user
-  const reply = getMessage(user.language || 'he', 'handoffConfirmation', {});
   
   // Reset state to idle for next conversation
   user.state = 'idle';
@@ -405,8 +420,9 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
     // Don't fail the whole flow, just log
   }
   
+  // Return WITHOUT restart hint (handoff scenario - awaiting_part_for_new_car)
   return {
-    reply,
+    reply: userReply,
     handoff: true,
     handoff_message: handoffMessage
   };
@@ -429,7 +445,7 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
     // Empty description, ask again
     const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
     
-    // Keep state
+    // Keep state - no restart hint for error messages
     return {
       reply,
       handoff: false,
@@ -439,19 +455,23 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build handoff message for human agent
+  // Build vehicle string for user-facing message
   const vehicle = user.lastVehicle || {};
   const vehicleDesc = [vehicle.make, vehicle.model, vehicle.year]
     .filter(Boolean)
     .join(' ');
   
+  // User-facing confirmation message
+  const userReply = getMessage(user.language || 'he', 'handoffUserConfirmation', {
+    part: partDescription,
+    vehicle: vehicleDesc || 'הרכב שלך'
+  });
+  
+  // Internal handoff message for human agents
   const handoffMessage = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
     `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
     `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
     `📱 לקוח: ${user.phone}`;
-  
-  // Send confirmation to user
-  const reply = getMessage(user.language || 'he', 'handoffConfirmation', {});
   
   // Reset state to idle for next conversation
   user.state = 'idle';
@@ -538,29 +558,69 @@ export async function handleStudioMessage(phone, messageBody) {
     console.log(`[StudioConvo] User lastPlate: ${user.lastPlate || 'none'}`);
     console.log(`[StudioConvo] User lastVehicle: ${user.lastVehicle ? JSON.stringify(user.lastVehicle) : 'none'}`);
     
+    // Global reset command check: "חדש" or "New" (case-insensitive)
+    const rawText = (messageBody || '').trim();
+    const lower = rawText.toLowerCase();
+    const isResetCommand = lower === 'new' || lower === 'חדש';
+    
+    if (isResetCommand) {
+      console.log(`[StudioConvo] 🔄 Global reset command detected: "${rawText}"`);
+      console.log(`[StudioConvo] Resetting user state from "${user.state}" to "idle"`);
+      
+      // Reset state to idle
+      user.state = 'idle';
+      await user.save();
+      
+      // Reuse handleIdle logic for fresh start
+      const resetResponse = await handleIdle(user, rawText);
+      
+      // Apply restart hint (this is NOT a handoff scenario)
+      return {
+        reply: withRestartHint(resetResponse.reply, user.language || 'he'),
+        handoff: false,
+        handoff_message: null
+      };
+    }
+    
     // Route to appropriate handler based on state
+    let result;
+    
     switch (user.state) {
       case 'idle':
-        return await handleIdle(user, messageBody);
+        result = await handleIdle(user, messageBody);
+        break;
       
       case 'menu_for_saved_car':
-        return await handleMenuForSavedCar(user, messageBody);
+        result = await handleMenuForSavedCar(user, messageBody);
+        break;
       
       case 'awaiting_plate':
-        return await handleAwaitingPlate(user, messageBody);
+        result = await handleAwaitingPlate(user, messageBody);
+        break;
       
       case 'awaiting_part_for_saved_car':
-        return await handleAwaitingPartForSavedCar(user, messageBody);
+        result = await handleAwaitingPartForSavedCar(user, messageBody);
+        break;
       
       case 'awaiting_part_for_new_car':
-        return await handleAwaitingPartForNewCar(user, messageBody);
+        result = await handleAwaitingPartForNewCar(user, messageBody);
+        break;
       
       default:
         console.warn(`[StudioConvo] Unknown state: ${user.state}, resetting to idle`);
         user.state = 'idle';
         await user.save();
-        return await handleIdle(user, messageBody);
+        result = await handleIdle(user, messageBody);
+        break;
     }
+    
+    // Apply restart hint to all non-handoff replies
+    // Handoff replies already have user-facing confirmation without hint
+    if (!result.handoff) {
+      result.reply = withRestartHint(result.reply, user.language || 'he');
+    }
+    
+    return result;
     
   } catch (error) {
     console.error(`[StudioConvo] Error in handleStudioMessage:`, error);
