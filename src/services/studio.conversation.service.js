@@ -350,23 +350,24 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build vehicle string for user-facing message
+  // Build vehicle string
   const vehicle = user.lastVehicle || {};
-  const vehicleDesc = [vehicle.make, vehicle.model, vehicle.year]
-    .filter(Boolean)
-    .join(' ');
+  const make = vehicle.make || '';
+  const model = vehicle.model || '';
+  const year = vehicle.year || '';
+  const vehicleDesc = [make, model, year].filter(Boolean).join(' ');
   
-  // User-facing confirmation message
-  const userReply = getMessage(user.language || 'he', 'handoffUserConfirmation', {
-    part: partDescription,
-    vehicle: vehicleDesc || 'הרכב שלך'
-  });
+  // Customer-facing message (WhatsApp user sees this)
+  const customerReply = `מעולה! אנחנו כבר מחפשים עבורך את החלק "${partDescription}" לרכב ${vehicleDesc || 'שלך'}. נציג אנושי יחזור אליך עם הצעות לחלקים מתאימים 😊`;
   
-  // Internal handoff message for human agents
-  const handoffMessage = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
+  // Agent summary (ONLY for internal use, NOT sent to customer)
+  const agentSummary = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
     `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
     `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
     `📱 לקוח: ${user.phone}`;
+  
+  console.log(`[StudioConvo] Customer reply (WhatsApp): "${customerReply.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] Agent summary (internal only): "${agentSummary.substring(0, 80)}..."`);
   
   // Reset state to idle for next conversation
   user.state = 'idle';
@@ -404,6 +405,7 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
       },
       partDescription: partDescription,
       origin: 'studio',
+      agentSummary: agentSummary,
       status: 'pending',
       lastBotInteractionAt: new Date(),
       lastUserMessageAt: new Date(),
@@ -414,17 +416,17 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
     session.mode = 'HUMAN';
     await session.save();
     
-    console.log(`[StudioConvo] PartRequest created and session marked for handoff`);
+    console.log(`[StudioConvo] PartRequest created with agentSummary, session marked for handoff`);
   } catch (error) {
     console.error(`[StudioConvo] Error creating PartRequest:`, error);
     // Don't fail the whole flow, just log
   }
   
-  // Return WITHOUT restart hint (handoff scenario - awaiting_part_for_new_car)
+  // Return: customerReply goes to WhatsApp user, agentSummary only for internal/agents
   return {
-    reply: userReply,
+    reply: customerReply,
     handoff: true,
-    handoff_message: handoffMessage
+    handoff_message: agentSummary
   };
 }
 
@@ -455,23 +457,24 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build vehicle string for user-facing message
+  // Build vehicle string
   const vehicle = user.lastVehicle || {};
-  const vehicleDesc = [vehicle.make, vehicle.model, vehicle.year]
-    .filter(Boolean)
-    .join(' ');
+  const make = vehicle.make || '';
+  const model = vehicle.model || '';
+  const year = vehicle.year || '';
+  const vehicleDesc = [make, model, year].filter(Boolean).join(' ');
   
-  // User-facing confirmation message
-  const userReply = getMessage(user.language || 'he', 'handoffUserConfirmation', {
-    part: partDescription,
-    vehicle: vehicleDesc || 'הרכב שלך'
-  });
+  // Customer-facing message (WhatsApp user sees this)
+  const customerReply = `מעולה! אנחנו כבר מחפשים עבורך את החלק "${partDescription}" לרכב ${vehicleDesc || 'שלך'}. נציג אנושי יחזור אליך עם הצעות לחלקים מתאימים 😊`;
   
-  // Internal handoff message for human agents
-  const handoffMessage = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
+  // Agent summary (ONLY for internal use, NOT sent to customer)
+  const agentSummary = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
     `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
     `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
     `📱 לקוח: ${user.phone}`;
+  
+  console.log(`[StudioConvo] Customer reply (WhatsApp): "${customerReply.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] Agent summary (internal only): "${agentSummary.substring(0, 80)}..."`);
   
   // Reset state to idle for next conversation
   user.state = 'idle';
@@ -509,6 +512,7 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
       },
       partDescription: partDescription,
       origin: 'studio',
+      agentSummary: agentSummary,
       status: 'pending',
       lastBotInteractionAt: new Date(),
       lastUserMessageAt: new Date(),
@@ -519,16 +523,17 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
     session.mode = 'HUMAN';
     await session.save();
     
-    console.log(`[StudioConvo] PartRequest created and session marked for handoff`);
+    console.log(`[StudioConvo] PartRequest created with agentSummary, session marked for handoff`);
   } catch (error) {
     console.error(`[StudioConvo] Error creating PartRequest:`, error);
     // Don't fail the whole flow, just log
   }
   
+  // Return: customerReply goes to WhatsApp user, agentSummary only for internal/agents
   return {
-    reply,
+    reply: customerReply,
     handoff: true,
-    handoff_message: handoffMessage
+    handoff_message: agentSummary
   };
 }
 
@@ -566,17 +571,20 @@ export async function handleStudioMessage(phone, messageBody) {
     if (isResetCommand) {
       console.log(`[StudioConvo] 🔄 Global reset command detected: "${rawText}"`);
       console.log(`[StudioConvo] Resetting user state from "${user.state}" to "idle"`);
+      console.log(`[StudioConvo] Clearing lastPlate and lastVehicle`);
       
-      // Reset state to idle
+      // Reset state to idle and clear vehicle data
       user.state = 'idle';
+      user.lastPlate = null;
+      user.lastVehicle = null;
       await user.save();
       
-      // Reuse handleIdle logic for fresh start
-      const resetResponse = await handleIdle(user, rawText);
+      // Return welcome message asking for license plate (like new user)
+      const welcomeReply = getMessage(user.language || 'he', 'welcome', {});
       
-      // Apply restart hint (this is NOT a handoff scenario)
+      // Apply restart hint
       return {
-        reply: withRestartHint(resetResponse.reply, user.language || 'he'),
+        reply: withRestartHint(welcomeReply, user.language || 'he'),
         handoff: false,
         handoff_message: null
       };

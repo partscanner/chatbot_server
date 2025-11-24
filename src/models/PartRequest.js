@@ -66,6 +66,11 @@ const PartRequestSchema = new Schema({
     default: null
   },
   
+  agentSummary: {
+    type: String,
+    default: null
+  },
+  
   // Support tracking fields (Phase 5)
   followUpAt: {
     type: Date,
