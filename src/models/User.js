@@ -48,6 +48,20 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: null
   },
+  // State machine fields for Studio integration
+  state: {
+    type: String,
+    enum: ['idle', 'awaiting_plate', 'menu_for_saved_car', 'awaiting_part_for_saved_car', 'awaiting_part_for_new_car'],
+    default: 'idle'
+  },
+  lastPlate: {
+    type: String,
+    default: null
+  },
+  lastVehicle: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   createdAt: {
     type: Date,
     default: Date.now

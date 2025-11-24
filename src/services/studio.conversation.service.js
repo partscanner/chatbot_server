@@ -1,0 +1,545 @@
+/**
+ * Studio Conversation Service
+ * 
+ * Implements a user-based finite-state machine for Twilio Studio integration.
+ * Each user has a state field that tracks their position in the conversation flow.
+ * 
+ * States:
+ * - idle: No active flow, new conversation
+ * - awaiting_plate: Waiting for license plate input
+ * - menu_for_saved_car: User has saved vehicle, choosing between options 1 or 2
+ * - awaiting_part_for_saved_car: Waiting for part description for saved car
+ * - awaiting_part_for_new_car: Waiting for part description for newly resolved car
+ */
+
+import User from '../models/User.js';
+import Session from '../models/Session.js';
+import Message from '../models/Message.js';
+import PartRequest from '../models/PartRequest.js';
+import { getMessage } from '../i18n/index.js';
+import { fetchVehicleByPlate } from './vehicle.service.js';
+import { isValidIsraeliPlate } from '../utils/licensePlate.js';
+
+/**
+ * Loads or creates a user by phone number.
+ * @param {string} phone - Normalized phone number
+ * @returns {Promise<object>} User document
+ */
+export async function loadOrCreateUser(phone) {
+  let user = await User.findOne({ phone });
+  
+  if (!user) {
+    console.log(`📝 [StudioConvo] Creating new user: ${phone}`);
+    user = await User.create({
+      phone,
+      language: 'he',
+      state: 'idle'
+    });
+  }
+  
+  return user;
+}
+
+/**
+ * Extracts a valid Israeli license plate (7-8 consecutive digits) from text.
+ * @param {string} text - Message text
+ * @returns {string|null} Normalized plate or null if not found
+ */
+export function extractPlateFromText(text) {
+  if (!text || typeof text !== 'string') {
+    return null;
+  }
+  
+  // Look for 7-8 consecutive digits
+  const match = text.match(/\d{7,8}/);
+  if (!match) {
+    return null;
+  }
+  
+  const plate = match[0];
+  const validation = isValidIsraeliPlate(plate);
+  
+  return validation.valid ? validation.normalized : null;
+}
+
+/**
+ * Builds a formatted vehicle details block.
+ * @param {object} vehicle - Vehicle data
+ * @returns {string} Formatted details block
+ */
+function buildVehicleDetailsBlock(vehicle) {
+  const { plate, make, model, year, color } = vehicle || {};
+  const lines = [];
+  
+  lines.push('🚗 הרכב השמור שלך:');
+  
+  if (make || model) {
+    const vehicleName = [make, model].filter(Boolean).join(' ');
+    lines.push(`   ${vehicleName}`);
+  }
+  
+  if (year) {
+    lines.push(`📅 שנה: ${year}`);
+  }
+  
+  if (color) {
+    lines.push(`🎨 צבע: ${color}`);
+  }
+  
+  if (plate) {
+    lines.push(`📛 מספר רישוי: ${plate}`);
+  }
+  
+  return lines.join('\n');
+}
+
+/**
+ * Handles the "idle" state - user has no active flow.
+ * @param {object} user - User document
+ * @param {string} messageBody - Incoming message text
+ * @returns {Promise<object>} Response with reply, handoff, handoff_message
+ */
+export async function handleIdle(user, messageBody) {
+  console.log(`[StudioConvo] handleIdle - user: ${user.phone}`);
+  
+  // Check if user has a saved vehicle
+  if (user.lastVehicle && user.lastPlate) {
+    console.log(`[StudioConvo] User has saved vehicle: ${user.lastPlate}`);
+    
+    // Build vehicle details block
+    const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
+    
+    // Send greeting with menu
+    const reply = getMessage(user.language || 'he', 'savedVehicleMenu', { detailsBlock });
+    
+    // Update state to menu_for_saved_car
+    user.state = 'menu_for_saved_car';
+    await user.save();
+    
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  } else {
+    console.log(`[StudioConvo] No saved vehicle, asking for plate`);
+    
+    // No saved vehicle, ask for plate
+    const reply = getMessage(user.language || 'he', 'welcome', {});
+    
+    // Update state to awaiting_plate
+    user.state = 'awaiting_plate';
+    await user.save();
+    
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  }
+}
+
+/**
+ * Handles the "menu_for_saved_car" state - user choosing option 1 or 2.
+ * @param {object} user - User document
+ * @param {string} messageBody - Incoming message text
+ * @returns {Promise<object>} Response with reply, handoff, handoff_message
+ */
+export async function handleMenuForSavedCar(user, messageBody) {
+  console.log(`[StudioConvo] handleMenuForSavedCar - user: ${user.phone}, message: "${messageBody}"`);
+  
+  const normalizedInput = messageBody.trim();
+  
+  if (normalizedInput === '1') {
+    console.log(`[StudioConvo] User chose option 1: search parts for saved car`);
+    
+    // Ask for part description for saved car
+    const reply = getMessage(user.language || 'he', 'askPartForSavedCar', {});
+    
+    // Update state
+    user.state = 'awaiting_part_for_saved_car';
+    await user.save();
+    
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  } else if (normalizedInput === '2') {
+    console.log(`[StudioConvo] User chose option 2: search for new car`);
+    
+    // Ask for new license plate
+    const reply = getMessage(user.language || 'he', 'welcome', {});
+    
+    // Update state
+    user.state = 'awaiting_plate';
+    await user.save();
+    
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  } else {
+    console.log(`[StudioConvo] Invalid menu choice: "${normalizedInput}"`);
+    
+    // Invalid input, ask again
+    const reply = getMessage(user.language || 'he', 'menuInvalidChoice', {});
+    
+    // Keep state as menu_for_saved_car
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  }
+}
+
+/**
+ * Handles the "awaiting_plate" state - waiting for license plate.
+ * @param {object} user - User document
+ * @param {string} messageBody - Incoming message text
+ * @returns {Promise<object>} Response with reply, handoff, handoff_message
+ */
+export async function handleAwaitingPlate(user, messageBody) {
+  console.log(`[StudioConvo] handleAwaitingPlate - user: ${user.phone}`);
+  
+  // Try to extract valid plate
+  const plate = extractPlateFromText(messageBody);
+  
+  if (!plate) {
+    console.log(`[StudioConvo] No valid plate found in: "${messageBody}"`);
+    
+    // Invalid plate, ask again
+    const reply = getMessage(user.language || 'he', 'invalidPlateRetry', {});
+    
+    // Keep state as awaiting_plate
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  }
+  
+  console.log(`[StudioConvo] Valid plate extracted: ${plate}`);
+  
+  // Call government API to resolve vehicle
+  const vehicleResult = await fetchVehicleByPlate(plate);
+  
+  if (!vehicleResult.found) {
+    console.log(`[StudioConvo] Vehicle not found for plate: ${plate}`);
+    
+    // Vehicle not found, ask to retry
+    const reply = getMessage(user.language || 'he', 'plateNotFoundRetry', {});
+    
+    // Keep state as awaiting_plate
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  }
+  
+  console.log(`[StudioConvo] Vehicle found: ${vehicleResult.data.make} ${vehicleResult.data.model}`);
+  
+  // Save vehicle to user
+  user.lastPlate = plate;
+  user.lastVehicle = {
+    plate,
+    make: vehicleResult.data.make,
+    model: vehicleResult.data.model,
+    year: vehicleResult.data.year,
+    color: vehicleResult.data.color
+  };
+  
+  // Also update the vehicles array for backward compatibility
+  user.upsertVehicle({
+    plate,
+    make: vehicleResult.data.make,
+    model: vehicleResult.data.model,
+    year: vehicleResult.data.year,
+    color: vehicleResult.data.color,
+    isActiveData: vehicleResult.source === 'active'
+  });
+  
+  user.state = 'awaiting_part_for_new_car';
+  await user.save();
+  
+  // Build vehicle details and reply
+  const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
+  const vehicleFoundMsg = getMessage(user.language || 'he', 'vehicleFound', { detailsBlock });
+  const askPartMsg = getMessage(user.language || 'he', 'askPartForNewCar', {});
+  
+  const reply = `${vehicleFoundMsg}\n\n${askPartMsg}`;
+  
+  return {
+    reply,
+    handoff: false,
+    handoff_message: null
+  };
+}
+
+/**
+ * Handles the "awaiting_part_for_saved_car" state.
+ * @param {object} user - User document
+ * @param {string} messageBody - Incoming message text
+ * @returns {Promise<object>} Response with reply, handoff, handoff_message
+ */
+export async function handleAwaitingPartForSavedCar(user, messageBody) {
+  console.log(`[StudioConvo] handleAwaitingPartForSavedCar - user: ${user.phone}`);
+  
+  const partDescription = messageBody.trim();
+  
+  if (!partDescription || partDescription.length === 0) {
+    console.log(`[StudioConvo] Empty part description`);
+    
+    // Empty description, ask again
+    const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
+    
+    // Keep state
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  }
+  
+  console.log(`[StudioConvo] Part description received: "${partDescription}"`);
+  
+  // Build handoff message for human agent
+  const vehicle = user.lastVehicle || {};
+  const vehicleDesc = [vehicle.make, vehicle.model, vehicle.year]
+    .filter(Boolean)
+    .join(' ');
+  
+  const handoffMessage = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
+    `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
+    `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
+    `📱 לקוח: ${user.phone}`;
+  
+  // Send confirmation to user
+  const reply = getMessage(user.language || 'he', 'handoffConfirmation', {});
+  
+  // Reset state to idle for next conversation
+  user.state = 'idle';
+  await user.save();
+  
+  // Create PartRequest record for tracking
+  try {
+    // Find or create a session for this user
+    let session = await Session.findOne({ user: user._id, status: 'active' });
+    if (!session) {
+      session = await Session.create({
+        user: user._id,
+        state: 'AWAITING_PART',
+        status: 'active',
+        mode: 'BOT',
+        licensePlate: user.lastPlate,
+        vehicleMake: vehicle.make,
+        vehicleModel: vehicle.model,
+        vehicleYear: vehicle.year,
+        vehicleColor: vehicle.color,
+        language: user.language || 'he'
+      });
+    }
+    
+    await PartRequest.create({
+      user: user._id,
+      session: session._id,
+      vehicle: {
+        plate: user.lastPlate,
+        make: vehicle.make,
+        model: vehicle.model,
+        year: vehicle.year,
+        color: vehicle.color,
+        isActiveData: true
+      },
+      partDescription: partDescription,
+      origin: 'studio',
+      status: 'pending',
+      lastBotInteractionAt: new Date(),
+      lastUserMessageAt: new Date(),
+      hasUnreadAfterBot: false
+    });
+    
+    // Mark session as HUMAN mode for handoff
+    session.mode = 'HUMAN';
+    await session.save();
+    
+    console.log(`[StudioConvo] PartRequest created and session marked for handoff`);
+  } catch (error) {
+    console.error(`[StudioConvo] Error creating PartRequest:`, error);
+    // Don't fail the whole flow, just log
+  }
+  
+  return {
+    reply,
+    handoff: true,
+    handoff_message: handoffMessage
+  };
+}
+
+/**
+ * Handles the "awaiting_part_for_new_car" state.
+ * @param {object} user - User document
+ * @param {string} messageBody - Incoming message text
+ * @returns {Promise<object>} Response with reply, handoff, handoff_message
+ */
+export async function handleAwaitingPartForNewCar(user, messageBody) {
+  console.log(`[StudioConvo] handleAwaitingPartForNewCar - user: ${user.phone}`);
+  
+  const partDescription = messageBody.trim();
+  
+  if (!partDescription || partDescription.length === 0) {
+    console.log(`[StudioConvo] Empty part description`);
+    
+    // Empty description, ask again
+    const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
+    
+    // Keep state
+    return {
+      reply,
+      handoff: false,
+      handoff_message: null
+    };
+  }
+  
+  console.log(`[StudioConvo] Part description received: "${partDescription}"`);
+  
+  // Build handoff message for human agent
+  const vehicle = user.lastVehicle || {};
+  const vehicleDesc = [vehicle.make, vehicle.model, vehicle.year]
+    .filter(Boolean)
+    .join(' ');
+  
+  const handoffMessage = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
+    `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
+    `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
+    `📱 לקוח: ${user.phone}`;
+  
+  // Send confirmation to user
+  const reply = getMessage(user.language || 'he', 'handoffConfirmation', {});
+  
+  // Reset state to idle for next conversation
+  user.state = 'idle';
+  await user.save();
+  
+  // Create PartRequest record for tracking
+  try {
+    // Find or create a session for this user
+    let session = await Session.findOne({ user: user._id, status: 'active' });
+    if (!session) {
+      session = await Session.create({
+        user: user._id,
+        state: 'AWAITING_PART',
+        status: 'active',
+        mode: 'BOT',
+        licensePlate: user.lastPlate,
+        vehicleMake: vehicle.make,
+        vehicleModel: vehicle.model,
+        vehicleYear: vehicle.year,
+        vehicleColor: vehicle.color,
+        language: user.language || 'he'
+      });
+    }
+    
+    await PartRequest.create({
+      user: user._id,
+      session: session._id,
+      vehicle: {
+        plate: user.lastPlate,
+        make: vehicle.make,
+        model: vehicle.model,
+        year: vehicle.year,
+        color: vehicle.color,
+        isActiveData: true
+      },
+      partDescription: partDescription,
+      origin: 'studio',
+      status: 'pending',
+      lastBotInteractionAt: new Date(),
+      lastUserMessageAt: new Date(),
+      hasUnreadAfterBot: false
+    });
+    
+    // Mark session as HUMAN mode for handoff
+    session.mode = 'HUMAN';
+    await session.save();
+    
+    console.log(`[StudioConvo] PartRequest created and session marked for handoff`);
+  } catch (error) {
+    console.error(`[StudioConvo] Error creating PartRequest:`, error);
+    // Don't fail the whole flow, just log
+  }
+  
+  return {
+    reply,
+    handoff: true,
+    handoff_message: handoffMessage
+  };
+}
+
+/**
+ * Main handler for incoming messages in Studio integration.
+ * Routes to appropriate state handler based on user's current state.
+ * 
+ * @param {string} phone - Normalized phone number
+ * @param {string} messageBody - Incoming message text
+ * @returns {Promise<object>} Response object with reply, handoff, handoff_message
+ */
+export async function handleStudioMessage(phone, messageBody) {
+  try {
+    console.log(`[StudioConvo] Processing message from ${phone} in state machine`);
+    
+    // Load or create user
+    const user = await loadOrCreateUser(phone);
+    
+    console.log(`[StudioConvo] User state: ${user.state}`);
+    
+    // Route to appropriate handler based on state
+    switch (user.state) {
+      case 'idle':
+        return await handleIdle(user, messageBody);
+      
+      case 'menu_for_saved_car':
+        return await handleMenuForSavedCar(user, messageBody);
+      
+      case 'awaiting_plate':
+        return await handleAwaitingPlate(user, messageBody);
+      
+      case 'awaiting_part_for_saved_car':
+        return await handleAwaitingPartForSavedCar(user, messageBody);
+      
+      case 'awaiting_part_for_new_car':
+        return await handleAwaitingPartForNewCar(user, messageBody);
+      
+      default:
+        console.warn(`[StudioConvo] Unknown state: ${user.state}, resetting to idle`);
+        user.state = 'idle';
+        await user.save();
+        return await handleIdle(user, messageBody);
+    }
+    
+  } catch (error) {
+    console.error(`[StudioConvo] Error in handleStudioMessage:`, error);
+    
+    // Return safe fallback response
+    return {
+      reply: 'מצטער, נתקלתי בבעיה טכנית. אנא נסה שוב מאוחר יותר.',
+      handoff: false,
+      handoff_message: null
+    };
+  }
+}
+
+export default {
+  handleStudioMessage,
+  loadOrCreateUser,
+  extractPlateFromText,
+  handleIdle,
+  handleMenuForSavedCar,
+  handleAwaitingPlate,
+  handleAwaitingPartForSavedCar,
+  handleAwaitingPartForNewCar
+};
+

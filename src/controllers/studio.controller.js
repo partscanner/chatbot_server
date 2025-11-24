@@ -14,65 +14,16 @@
  *   "reply": string,
  *   "handoff_message": string | null
  * }
+ * 
+ * State Machine Integration:
+ * - Uses user-based finite-state machine from studio.conversation.service.js
+ * - State is stored on User model (not Session)
+ * - Each message is routed to appropriate handler based on user.state
  */
 
-import { handleIncomingTextMessage } from '../services/conversation.service.js';
-import Session from '../models/Session.js';
-import User from '../models/User.js';
-import PartRequest from '../models/PartRequest.js';
+import { handleStudioMessage } from '../services/studio.conversation.service.js';
 import { getMessage } from '../i18n/index.js';
 
-/**
- * Creates a capturing messenger that collects bot replies instead of sending them.
- * 
- * @returns {object} Messenger object with sendText and sendVehicleChoice methods
- */
-function createCapturingMessenger() {
-  const messenger = {
-    lastReply: null,
-    lastLanguage: 'he',
-    replyHistory: [], // Store all replies for multi-message scenarios
-    
-    async sendText({ to, messageKey, params = {}, language = 'he' }) {
-      const text = getMessage(language, messageKey, params);
-      
-      console.log(`[StudioWebhook] 📝 Captured bot reply: ${messageKey} (${language})`);
-      console.log(`[StudioWebhook]    Text preview: ${text.substring(0, 100)}...`);
-      
-      this.lastReply = text;
-      this.lastLanguage = language;
-      this.replyHistory.push({ text, language, messageKey });
-      
-      // Return success without calling real messaging provider
-      return {
-        success: true,
-        messageId: null, // No real message ID since we're not sending
-        text
-      };
-    },
-    
-    async sendVehicleChoice({ to, language = 'he', detailsBlock }) {
-      // Build combined text representation (Studio will handle it as plain text)
-      const bodyText = getMessage(language, 'reuseVehicleQuestion', { detailsBlock });
-      
-      console.log(`[StudioWebhook] 📝 Captured vehicle choice message (${language})`);
-      console.log(`[StudioWebhook]    Text preview: ${bodyText.substring(0, 100)}...`);
-      
-      this.lastReply = bodyText;
-      this.lastLanguage = language;
-      this.replyHistory.push({ text: bodyText, language, messageKey: 'reuseVehicleQuestion' });
-      
-      return {
-        success: true,
-        messageId: null,
-        text: bodyText,
-        bodyText
-      };
-    }
-  };
-  
-  return messenger;
-}
 
 /**
  * Normalizes Twilio Studio request payload to extract standard fields.
@@ -109,42 +60,6 @@ export function buildStudioResponse({ handoff, reply, handoffMessage }) {
   };
 }
 
-/**
- * Builds a handoff message for human agents with context about the request.
- * 
- * @param {object} session - Session document
- * @param {object} partRequest - PartRequest document (if exists)
- * @param {string} userPhone - User's phone number
- * @returns {string} Formatted message for human agent
- */
-export function buildHandoffMessage(session, partRequest, userPhone) {
-  const lines = [];
-  
-  lines.push('🔔 New customer handoff from bot');
-  lines.push(`📱 Customer: ${userPhone}`);
-  
-  if (session.licensePlate) {
-    lines.push(`🚗 Vehicle: ${session.licensePlate}`);
-    
-    if (session.vehicleMake || session.vehicleModel) {
-      const vehicleName = [session.vehicleMake, session.vehicleModel].filter(Boolean).join(' ');
-      lines.push(`   ${vehicleName}`);
-    }
-    
-    if (session.vehicleYear) {
-      lines.push(`   Year: ${session.vehicleYear}`);
-    }
-  }
-  
-  if (partRequest && partRequest.partDescription) {
-    lines.push(`🔧 Requested part: ${partRequest.partDescription}`);
-  }
-  
-  lines.push('');
-  lines.push('Please assist this customer with their part request.');
-  
-  return lines.join('\n');
-}
 
 /**
  * Studio bot webhook handler
@@ -195,92 +110,21 @@ export async function handleStudioBotWebhook(req, res) {
     console.log(`[StudioWebhook] 📍 Execution SID: ${executionSid || 'N/A'}`);
     console.log(`[StudioWebhook] 💬 Conversation SID: ${conversationSid || 'N/A'}`);
     
-    // Create capturing messenger
-    const capturingMessenger = createCapturingMessenger();
-    
-    // Call conversation service with capturing messenger
-    const result = await handleIncomingTextMessage(
-      {
-        from: normalizedPhone,
-        text: messageBody,
-        whatsappMessageId: executionSid || `studio_${Date.now()}`,
-        rawPayload: {
-          source: 'studio',
-          From: from,
-          Body: messageBody,
-          WaId: waId,
-          ConversationSid: conversationSid,
-          FlowSid: flowSid,
-          ExecutionSid: executionSid
-        }
-      },
-      {
-        messenger: capturingMessenger
-      }
-    );
+    // Process message through state machine
+    const response = await handleStudioMessage(normalizedPhone, messageBody);
     
     console.log(`[StudioWebhook] ✅ Bot processing complete`);
-    console.log(`[StudioWebhook]    Session ID: ${result.sessionId}`);
-    console.log(`[StudioWebhook]    Session Mode: ${result.mode}`);
-    console.log(`[StudioWebhook]    Session State: ${result.state}`);
-    console.log(`[StudioWebhook]    Actions: ${result.actions.join(', ')}`);
-    
-    // Look up current session and user to check for handoff
-    const user = await User.findOne({ phone: normalizedPhone });
-    const session = await Session.findById(result.sessionId);
-    
-    if (!session) {
-      console.error(`[StudioWebhook] ⚠️  Session not found: ${result.sessionId}`);
-      // Return 200 with safe fallback
-      return res.status(200).json(buildStudioResponse({
-        handoff: false,
-        reply: "I'm having a technical issue. Please try sending your message again.",
-        handoffMessage: null
-      }));
-    }
-    
-    // Check if we should handoff (session switched to HUMAN mode)
-    const shouldHandoff = session.mode === 'HUMAN';
-    
-    console.log(`[StudioWebhook] 🤝 Handoff: ${shouldHandoff ? 'YES' : 'NO'}`);
-    
-    // Get the bot's reply from capturing messenger
-    // If multiple messages were sent, combine them with newlines
-    let reply = '';
-    if (capturingMessenger.replyHistory.length > 0) {
-      reply = capturingMessenger.replyHistory.map(r => r.text).join('\n\n');
-    } else {
-      // Fallback: no bot reply (shouldn't happen, but handle gracefully)
-      reply = getMessage(session.language || 'he', 'didNotUnderstand', {});
-      console.warn('[StudioWebhook] ⚠️  No bot reply captured, using fallback message');
-    }
-    
-    // Build handoff message if handoff is triggered
-    let handoffMessage = null;
-    if (shouldHandoff) {
-      const partRequest = await PartRequest.findOne({
-        session: session._id,
-        status: { $in: ['pending', 'in_progress'] }
-      }).sort({ createdAt: -1 });
-      
-      handoffMessage = buildHandoffMessage(session, partRequest, normalizedPhone);
-      
-      console.log(`[StudioWebhook] 📝 Part Request ID: ${partRequest?._id || 'N/A'}`);
-      console.log(`[StudioWebhook] 📋 Handoff message prepared for human agent`);
-    }
-    
-    console.log(`[StudioWebhook] 📤 Sending response to Studio:`);
-    console.log(`[StudioWebhook]    Handoff: ${shouldHandoff}`);
-    console.log(`[StudioWebhook]    Reply: "${reply.substring(0, 100)}${reply.length > 100 ? '...' : ''}"`);
-    if (handoffMessage) {
-      console.log(`[StudioWebhook]    Handoff message: "${handoffMessage.substring(0, 100)}..."`);
+    console.log(`[StudioWebhook]    Handoff: ${response.handoff ? 'YES' : 'NO'}`);
+    console.log(`[StudioWebhook]    Reply: "${response.reply.substring(0, 100)}${response.reply.length > 100 ? '...' : ''}"`);
+    if (response.handoff_message) {
+      console.log(`[StudioWebhook]    Handoff message: "${response.handoff_message.substring(0, 100)}..."`);
     }
     
     // Return JSON response in Studio-expected format
     return res.status(200).json(buildStudioResponse({
-      handoff: shouldHandoff,
-      reply: reply,
-      handoffMessage: handoffMessage
+      handoff: response.handoff,
+      reply: response.reply,
+      handoffMessage: response.handoff_message
     }));
     
   } catch (error) {
@@ -290,7 +134,7 @@ export async function handleStudioBotWebhook(req, res) {
     // Return 200 with safe fallback (don't break Studio flow)
     return res.status(200).json(buildStudioResponse({
       handoff: false,
-      reply: "Sorry, I'm having trouble right now. Please try again later.",
+      reply: "מצטער, נתקלתי בבעיה טכנית. אנא נסה שוב מאוחר יותר.",
       handoffMessage: null
     }));
   }
