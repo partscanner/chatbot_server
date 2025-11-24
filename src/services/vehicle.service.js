@@ -102,7 +102,11 @@ async function callGovernmentApiWithRetry(resourceId, plate, attempt = 0) {
   try {
     const url = buildApiUrl(resourceId, plate);
     
-    console.log(`🔍 [VehicleService] Calling Government API for plate ${plate} (resource: ${resourceId.substring(0, 8)}...)`);
+    console.log(`[GovApi] ========================================`);
+    console.log(`[GovApi] Calling Government API for plate: ${plate}`);
+    console.log(`[GovApi] Resource ID: ${resourceId.substring(0, 8)}...`);
+    console.log(`[GovApi] URL: ${url}`);
+    console.log(`[GovApi] Attempt: ${attempt + 1}`);
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), config.govApi.timeoutMs);
@@ -118,19 +122,29 @@ async function callGovernmentApiWithRetry(resourceId, plate, attempt = 0) {
 
     clearTimeout(timeoutId);
 
+    console.log(`[GovApi] Response status: ${response.status} ${response.statusText}`);
+    console.log(`[GovApi] Response ok: ${response.ok}`);
+
     if (!response.ok) {
+      console.error(`[GovApi] ❌ Non-OK status: ${response.status}`);
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
     const data = await response.json();
+    
+    // Log response body (truncated if too large)
+    const bodyJson = JSON.stringify(data, null, 2);
+    const truncatedBody = bodyJson.length > 1000 ? bodyJson.substring(0, 1000) + '...[TRUNCATED]' : bodyJson;
+    console.log(`[GovApi] Response body: ${truncatedBody}`);
 
     if (data.success === false) {
-      console.warn(`⚠️  [VehicleService] Government API returned success=false for plate ${plate}`);
+      console.warn(`[GovApi] ⚠️  Government API returned success=false for plate ${plate}`);
       return { success: false, records: [] };
     }
 
     const records = data.result?.records || [];
-    console.log(`✅ [VehicleService] Government API response: ${records.length} record(s) found for plate ${plate}`);
+    console.log(`[GovApi] ✅ Found ${records.length} record(s) for plate ${plate}`);
+    console.log(`[GovApi] ========================================`);
 
     return { success: true, records };
 

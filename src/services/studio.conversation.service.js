@@ -46,20 +46,40 @@ export async function loadOrCreateUser(phone) {
  * @returns {string|null} Normalized plate or null if not found
  */
 export function extractPlateFromText(text) {
+  console.log(`[PlateDebug] 🔍 extractPlateFromText called`);
+  console.log(`[PlateDebug] 📝 Raw text input: "${text}"`);
+  console.log(`[PlateDebug] 📝 Text type: ${typeof text}`);
+  console.log(`[PlateDebug] 📝 Text length: ${text ? text.length : 'N/A'}`);
+  
   if (!text || typeof text !== 'string') {
+    console.log(`[PlateDebug] ❌ Invalid input (null or not string)`);
     return null;
   }
   
+  // Extract digits only for debugging
+  const digitsOnly = text.replace(/\D/g, '');
+  console.log(`[PlateDebug] 🔢 Digits only: "${digitsOnly}"`);
+  console.log(`[PlateDebug] 🔢 Digits length: ${digitsOnly.length}`);
+  
   // Look for 7-8 consecutive digits
   const match = text.match(/\d{7,8}/);
+  console.log(`[PlateDebug] 🎯 Regex match result: ${match ? match[0] : 'null'}`);
+  
   if (!match) {
+    console.log(`[PlateDebug] ❌ No 7-8 digit sequence found`);
     return null;
   }
   
   const plate = match[0];
-  const validation = isValidIsraeliPlate(plate);
+  console.log(`[PlateDebug] 🚗 Extracted plate candidate: "${plate}"`);
   
-  return validation.valid ? validation.normalized : null;
+  const validation = isValidIsraeliPlate(plate);
+  console.log(`[PlateDebug] ✅ Validation result - valid: ${validation.valid}, normalized: ${validation.normalized}`);
+  
+  const result = validation.valid ? validation.normalized : null;
+  console.log(`[PlateDebug] 🏁 Final result: ${result}`);
+  
+  return result;
 }
 
 /**
@@ -202,13 +222,22 @@ export async function handleMenuForSavedCar(user, messageBody) {
  * @returns {Promise<object>} Response with reply, handoff, handoff_message
  */
 export async function handleAwaitingPlate(user, messageBody) {
+  console.log(`[StudioConvo] ========================================`);
+  console.log(`[StudioConvo] handleAwaitingPlate - START`);
   console.log(`[StudioConvo] handleAwaitingPlate - user: ${user.phone}`);
+  console.log(`[StudioConvo] handleAwaitingPlate - incoming text: "${messageBody}"`);
+  console.log(`[StudioConvo] handleAwaitingPlate - text length: ${messageBody ? messageBody.length : 'N/A'}`);
+  console.log(`[StudioConvo] handleAwaitingPlate - text type: ${typeof messageBody}`);
+  console.log(`[StudioConvo] ========================================`);
   
   // Try to extract valid plate
   const plate = extractPlateFromText(messageBody);
   
+  console.log(`[StudioConvo] handleAwaitingPlate - extracted plate result: ${plate}`);
+  
   if (!plate) {
-    console.log(`[StudioConvo] No valid plate found in: "${messageBody}"`);
+    console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: invalid plate format, asking user to retry`);
+    console.log(`[StudioConvo] handleAwaitingPlate - original message was: "${messageBody}"`);
     
     // Invalid plate, ask again
     const reply = getMessage(user.language || 'he', 'invalidPlateRetry', {});
@@ -221,13 +250,16 @@ export async function handleAwaitingPlate(user, messageBody) {
     };
   }
   
-  console.log(`[StudioConvo] Valid plate extracted: ${plate}`);
+  console.log(`[StudioConvo] handleAwaitingPlate - Valid plate extracted: ${plate}, calling gov API...`);
   
   // Call government API to resolve vehicle
   const vehicleResult = await fetchVehicleByPlate(plate);
   
+  console.log(`[StudioConvo] handleAwaitingPlate - Gov API returned - found: ${vehicleResult.found}`);
+  
   if (!vehicleResult.found) {
-    console.log(`[StudioConvo] Vehicle not found for plate: ${plate}`);
+    console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: plate not found in gov API, asking user to retry`);
+    console.log(`[StudioConvo] handleAwaitingPlate - plate was: ${plate}`);
     
     // Vehicle not found, ask to retry
     const reply = getMessage(user.language || 'he', 'plateNotFoundRetry', {});
@@ -240,7 +272,8 @@ export async function handleAwaitingPlate(user, messageBody) {
     };
   }
   
-  console.log(`[StudioConvo] Vehicle found: ${vehicleResult.data.make} ${vehicleResult.data.model}`);
+  console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: vehicle resolved successfully for plate ${plate}`);
+  console.log(`[StudioConvo] handleAwaitingPlate - Vehicle: ${vehicleResult.data.make} ${vehicleResult.data.model}`);
   
   // Save vehicle to user
   user.lastPlate = plate;
@@ -489,12 +522,21 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
  */
 export async function handleStudioMessage(phone, messageBody) {
   try {
-    console.log(`[StudioConvo] Processing message from ${phone} in state machine`);
+    console.log(`[StudioConvo] ============================================================`);
+    console.log(`[StudioConvo] handleStudioMessage - ENTRY POINT`);
+    console.log(`[StudioConvo] Processing message from ${phone}`);
+    console.log(`[StudioConvo] Message text received: "${messageBody}"`);
+    console.log(`[StudioConvo] Message length: ${messageBody ? messageBody.length : 'N/A'}`);
+    console.log(`[StudioConvo] Message type: ${typeof messageBody}`);
+    console.log(`[StudioConvo] ============================================================`);
     
     // Load or create user
     const user = await loadOrCreateUser(phone);
     
-    console.log(`[StudioConvo] User state: ${user.state}`);
+    console.log(`[StudioConvo] User loaded - phone: ${user.phone}`);
+    console.log(`[StudioConvo] User current state: ${user.state}`);
+    console.log(`[StudioConvo] User lastPlate: ${user.lastPlate || 'none'}`);
+    console.log(`[StudioConvo] User lastVehicle: ${user.lastVehicle ? JSON.stringify(user.lastVehicle) : 'none'}`);
     
     // Route to appropriate handler based on state
     switch (user.state) {

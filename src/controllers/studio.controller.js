@@ -86,13 +86,22 @@ export async function handleStudioBotWebhook(req, res) {
   try {
     console.log('[StudioWebhook] 📞 Received request from Twilio Studio');
     
+    // DEBUG: Log the entire raw request body
+    const rawBodyJson = JSON.stringify(req.body, null, 2);
+    const truncatedBody = rawBodyJson.length > 2000 ? rawBodyJson.substring(0, 2000) + '...[TRUNCATED]' : rawBodyJson;
+    console.log(`[StudioWebhook] 📨 Raw body: ${truncatedBody}`);
+    
     // Normalize Twilio payload (supports both PascalCase and lowercase)
     const payload = normalizeStudioPayload(req.body);
     const { from, body: messageBody, waId, conversationSid, flowSid, executionSid } = payload;
     
+    // DEBUG: Log what we extracted from the body
+    console.log(`[StudioWebhook] 📨 Extracted from body - From: "${from}", Body: "${messageBody}"`);
+    
     // Validate required fields
     if (!from || !messageBody) {
       console.error('[StudioWebhook] ❌ Missing required fields: From or Body');
+      console.error(`[StudioWebhook] ❌ from="${from}", messageBody="${messageBody}"`);
       // Return 200 with safe fallback (don't break Studio flow)
       return res.status(200).json(buildStudioResponse({
         handoff: false,
@@ -105,12 +114,14 @@ export async function handleStudioBotWebhook(req, res) {
     const normalizedPhone = from.replace('whatsapp:', '').replace('+', '').trim();
     
     console.log(`[StudioWebhook] 📨 User: ${normalizedPhone}`);
-    console.log(`[StudioWebhook] 💬 Message: "${messageBody.substring(0, 100)}${messageBody.length > 100 ? '...' : ''}"`);
+    console.log(`[StudioWebhook] 💬 Message text that will be passed to state machine: "${messageBody}"`);
+    console.log(`[StudioWebhook] 💬 Message length: ${messageBody.length} characters`);
     console.log(`[StudioWebhook] 🔀 Flow SID: ${flowSid || 'N/A'}`);
     console.log(`[StudioWebhook] 📍 Execution SID: ${executionSid || 'N/A'}`);
     console.log(`[StudioWebhook] 💬 Conversation SID: ${conversationSid || 'N/A'}`);
     
     // Process message through state machine
+    // CRITICAL: We are passing messageBody directly from the current HTTP request
     const response = await handleStudioMessage(normalizedPhone, messageBody);
     
     console.log(`[StudioWebhook] ✅ Bot processing complete`);
