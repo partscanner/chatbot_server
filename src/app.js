@@ -12,6 +12,12 @@ import { corsMiddleware } from './config/cors.js';
 
 const app = express();
 
+// Request logging - log all incoming requests for debugging
+app.use((req, res, next) => {
+  console.log(`[HTTP] ${req.method} ${req.path} Origin=${req.headers.origin || 'N/A'}`);
+  next();
+});
+
 // CORS configuration - must be applied BEFORE routes
 // Allows Agent Dashboard frontend to communicate with backend API
 // The cors middleware automatically handles preflight OPTIONS requests
