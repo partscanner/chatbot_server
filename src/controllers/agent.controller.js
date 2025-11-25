@@ -13,10 +13,72 @@ import { sendAgentReply } from '../services/agent.messaging.service.js';
  * List conversations
  * GET /agent/conversations?status=open&page=1&pageSize=20
  * 
- * Query params:
- * - status: 'open' or 'closed' (default: 'open')
- * - page: page number (default: 1)
- * - pageSize: items per page (default: 20, max: 100)
+ * Query Parameters:
+ * @param {string} [status='open'] - Filter by status: 'open' or 'closed'
+ * @param {number} [page=1] - Page number for pagination (1-indexed)
+ * @param {number} [pageSize=20] - Items per page (max: 100)
+ * 
+ * Response Schema (HTTP 200):
+ * @returns {Object} Paginated conversation list
+ * @returns {boolean} success - Always true on success
+ * @returns {Array<Conversation>} items - Array of conversation objects (NOTE: key is "items", not "conversations")
+ * @returns {number} page - Current page number
+ * @returns {number} pageSize - Items per page
+ * @returns {number} total - Total number of conversations matching the filter
+ * 
+ * Conversation Object Structure:
+ * @typedef {Object} Conversation
+ * @property {string} _id - MongoDB ObjectId
+ * @property {string} userId - User ObjectId (populated with phone, language)
+ * @property {string} userPhone - Customer's phone number (e.g., "972557700847")
+ * @property {string} status - 'open' or 'closed'
+ * @property {string} lastMessageAt - ISO date string of last message
+ * @property {string} lastMessagePreview - Preview text of last message (max 100 chars)
+ * @property {number} unreadCount - Number of unread messages from customer
+ * @property {string|null} plate - License plate number (if available)
+ * @property {Object|null} vehicle - Vehicle details object (make, model, year, color)
+ * @property {string|null} partDescription - Part description from customer
+ * @property {string} createdAt - ISO date string when conversation was created
+ * @property {string} updatedAt - ISO date string when conversation was last updated
+ * 
+ * Example Response:
+ * {
+ *   "success": true,
+ *   "items": [
+ *     {
+ *       "_id": "6742a1b3c4d5e6f7g8h9i0j1",
+ *       "userId": { "_id": "123...", "phone": "972557700847", "language": "he" },
+ *       "userPhone": "972557700847",
+ *       "status": "open",
+ *       "lastMessageAt": "2024-11-25T10:30:00.000Z",
+ *       "lastMessagePreview": "I need a front bumper for my Toyota",
+ *       "unreadCount": 2,
+ *       "plate": "1234567",
+ *       "vehicle": { "make": "טויוטה", "model": "קורולה", "year": 2018, "color": "לבן" },
+ *       "partDescription": "front bumper",
+ *       "createdAt": "2024-11-25T10:15:00.000Z",
+ *       "updatedAt": "2024-11-25T10:30:00.000Z"
+ *     }
+ *   ],
+ *   "page": 1,
+ *   "pageSize": 20,
+ *   "total": 42
+ * }
+ * 
+ * Error Response (HTTP 400):
+ * {
+ *   "success": false,
+ *   "error": "Invalid status. Must be \"open\" or \"closed\""
+ * }
+ * 
+ * Error Response (HTTP 500):
+ * {
+ *   "success": false,
+ *   "error": "Failed to list conversations"
+ * }
+ * 
+ * IMPORTANT: The conversations array is returned under the key "items", NOT "conversations".
+ * This is the stable API contract that the frontend depends on.
  */
 export async function listConversations(req, res) {
   try {

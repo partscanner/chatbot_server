@@ -20,7 +20,15 @@ const router = express.Router();
 // All routes require agent authentication
 router.use(requireAgentAuth);
 
-// GET /agent/conversations - List conversations
+/**
+ * GET /agent/conversations - List conversations with pagination
+ * 
+ * Returns a paginated list of conversations.
+ * Response format: { success: true, items: [...], page: 1, pageSize: 20, total: 42 }
+ * 
+ * NOTE: The conversations array is under the key "items" (not "conversations").
+ * See agent.controller.js for full API documentation.
+ */
 router.get('/conversations', listConversations);
 
 // GET /agent/conversations/:id - Get conversation details
