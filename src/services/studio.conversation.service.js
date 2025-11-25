@@ -616,8 +616,34 @@ export async function handleStudioMessage(phone, messageBody) {
     // Check if user is in human mode (conversation with agent)
     // This check comes AFTER reset command so users can reset from human mode
     if (user.mode === 'human') {
-      console.log(`[StudioConvo] 👤 User is in HUMAN mode, routing to agent conversation`);
-      return await handleHumanModeMessage(user, messageBody);
+      console.log(`[StudioConvo] 👤 User is in HUMAN mode, checking for open conversation`);
+      
+      // Defensive check: Ensure user has an open conversation
+      // This handles edge cases where conversation was closed but mode wasn't reset
+      const Conversation = (await import('../models/Conversation.js')).default;
+      const openConversation = await Conversation.findOne({
+        userId: user._id,
+        status: 'open'
+      });
+
+      if (!openConversation) {
+        console.warn(`[StudioConvo] ⚠️  User in HUMAN mode but no open conversation found. Auto-resetting to BOT mode.`);
+        console.warn(`[StudioConvo] userId=${user._id}, phone=${user.phone}`);
+        
+        // Reset user to bot mode
+        user.mode = 'bot';
+        user.state = 'idle';
+        user.partDescription = null;
+        await user.save();
+        
+        console.log(`[StudioConvo] ✅ User auto-reset to bot mode, continuing with bot flow`);
+        
+        // Continue with bot flow (will be handled by the switch statement below)
+      } else {
+        // User has an open conversation, route to human handoff
+        console.log(`[StudioConvo] Open conversation found: ${openConversation._id}, routing to agent`);
+        return await handleHumanModeMessage(user, messageBody);
+      }
     }
     
     // Route to appropriate handler based on state

@@ -364,13 +364,23 @@ export async function closeConversation(req, res) {
     conversation.unreadCount = 0;
     await conversation.save();
 
+    console.log(`[AgentAPI] Conversation closed: conversationId=${conversation._id}, userId=${conversation.userId._id}`);
+
     // Update user: return to bot mode and reset state
+    // This ensures the next incoming message goes through the bot flow
     const user = conversation.userId;
     user.mode = 'bot';
     user.state = 'idle';
+    
+    // Clear context fields so user gets a fresh start
+    // Note: We preserve lastPlate and lastVehicle since the bot can reuse them
+    // if the same customer returns, but we clear partDescription since that
+    // was specific to this conversation
+    user.partDescription = null;
+    
     await user.save();
 
-    console.log(`[AgentAPI] ✅ Conversation closed, user ${user.phone} returned to bot mode`);
+    console.log(`[AgentAPI] ✅ User reset to bot mode: userId=${user._id}, phone=${user.phone}`);
 
     // Emit Socket.IO event
     const io = req.app.get('io');
