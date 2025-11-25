@@ -1,0 +1,346 @@
+/**
+ * Agent Controller
+ * 
+ * Handles agent-facing API endpoints for managing conversations.
+ */
+
+import Conversation from '../models/Conversation.js';
+import ConversationMessage from '../models/ConversationMessage.js';
+import User from '../models/User.js';
+import { sendAgentReply } from '../services/agent.messaging.service.js';
+
+/**
+ * List conversations
+ * GET /agent/conversations?status=open&page=1&pageSize=20
+ * 
+ * Query params:
+ * - status: 'open' or 'closed' (default: 'open')
+ * - page: page number (default: 1)
+ * - pageSize: items per page (default: 20, max: 100)
+ */
+export async function listConversations(req, res) {
+  try {
+    const status = req.query.status || 'open';
+    const page = parseInt(req.query.page || '1', 10);
+    const pageSize = Math.min(parseInt(req.query.pageSize || '20', 10), 100);
+    
+    console.log(`[AgentAPI] Listing conversations - status: ${status}, page: ${page}, pageSize: ${pageSize}`);
+
+    // Validate status
+    if (!['open', 'closed'].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid status. Must be "open" or "closed"'
+      });
+    }
+
+    // Build query
+    const query = { status };
+    
+    // Calculate pagination
+    const skip = (page - 1) * pageSize;
+    
+    // Fetch conversations
+    const [items, total] = await Promise.all([
+      Conversation.find(query)
+        .sort({ lastMessageAt: -1 })
+        .skip(skip)
+        .limit(pageSize)
+        .populate('userId', 'phone language')
+        .lean(),
+      Conversation.countDocuments(query)
+    ]);
+
+    console.log(`[AgentAPI] Found ${items.length} conversations (total: ${total})`);
+
+    return res.status(200).json({
+      success: true,
+      items,
+      page,
+      pageSize,
+      total
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error listing conversations:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to list conversations'
+    });
+  }
+}
+
+/**
+ * Get conversation details
+ * GET /agent/conversations/:id
+ */
+export async function getConversation(req, res) {
+  try {
+    const conversationId = req.params.id;
+    
+    console.log(`[AgentAPI] Getting conversation: ${conversationId}`);
+
+    const conversation = await Conversation.findById(conversationId)
+      .populate('userId', 'phone language lastPlate lastVehicle')
+      .lean();
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        error: 'Conversation not found'
+      });
+    }
+
+    console.log(`[AgentAPI] Found conversation for user: ${conversation.userPhone}`);
+
+    return res.status(200).json({
+      success: true,
+      conversation
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error getting conversation:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get conversation'
+    });
+  }
+}
+
+/**
+ * Get messages for a conversation
+ * GET /agent/conversations/:id/messages?before=<ISODate>&limit=50
+ * 
+ * Query params:
+ * - before: ISO date for pagination (returns messages before this date)
+ * - limit: max messages to return (default: 50, max: 100)
+ */
+export async function getMessages(req, res) {
+  try {
+    const conversationId = req.params.id;
+    const before = req.query.before;
+    const limit = Math.min(parseInt(req.query.limit || '50', 10), 100);
+    
+    console.log(`[AgentAPI] Getting messages for conversation: ${conversationId}`);
+
+    // Verify conversation exists
+    const conversation = await Conversation.findById(conversationId);
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        error: 'Conversation not found'
+      });
+    }
+
+    // Build query
+    const query = { conversationId };
+    
+    if (before) {
+      query.createdAt = { $lt: new Date(before) };
+    }
+
+    // Fetch messages (ordered ascending by createdAt)
+    const messages = await ConversationMessage.find(query)
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .populate('userId', 'phone')
+      .populate('agentId', 'name email')
+      .lean();
+
+    console.log(`[AgentAPI] Found ${messages.length} messages`);
+
+    return res.status(200).json({
+      success: true,
+      messages
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error getting messages:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to get messages'
+    });
+  }
+}
+
+/**
+ * Send reply from agent
+ * POST /agent/conversations/:id/reply
+ * 
+ * Body: { text: string }
+ */
+export async function sendReply(req, res) {
+  try {
+    const conversationId = req.params.id;
+    const { text } = req.body;
+    const agent = req.agent; // Attached by requireAgentAuth middleware
+    
+    console.log(`[AgentAPI] Agent ${agent.email} sending reply to conversation: ${conversationId}`);
+
+    // Validate text
+    if (!text || !text.trim()) {
+      return res.status(400).json({
+        success: false,
+        error: 'Message text is required'
+      });
+    }
+
+    // Find conversation
+    const conversation = await Conversation.findById(conversationId)
+      .populate('userId', 'phone');
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        error: 'Conversation not found'
+      });
+    }
+
+    if (conversation.status !== 'open') {
+      return res.status(400).json({
+        success: false,
+        error: 'Cannot reply to closed conversation'
+      });
+    }
+
+    // Send WhatsApp message to customer
+    const sendResult = await sendAgentReply(conversation.userPhone, text);
+
+    if (!sendResult.success) {
+      console.error('[AgentAPI] Failed to send WhatsApp message:', sendResult.error);
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to send WhatsApp message'
+      });
+    }
+
+    // Create message record
+    const message = await ConversationMessage.create({
+      conversationId: conversation._id,
+      direction: 'outbound',
+      text: text.trim(),
+      userId: conversation.userId,
+      agentId: agent._id
+    });
+
+    // Update conversation
+    conversation.lastMessageAt = new Date();
+    conversation.lastMessagePreview = text.trim().substring(0, 100);
+    // Note: unreadCount stays as-is (tracks customer unread messages for agent)
+    await conversation.save();
+
+    console.log(`[AgentAPI] ✅ Reply sent successfully`);
+
+    // Emit Socket.IO events (will be handled by socket service)
+    const io = req.app.get('io');
+    if (io) {
+      io.to('agents').emit('message:new', {
+        conversationId: conversation._id,
+        message: await ConversationMessage.findById(message._id)
+          .populate('userId', 'phone')
+          .populate('agentId', 'name email')
+          .lean()
+      });
+
+      io.to('agents').emit('conversation:updated', {
+        conversation: await Conversation.findById(conversation._id)
+          .populate('userId', 'phone language')
+          .lean()
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: await ConversationMessage.findById(message._id)
+        .populate('userId', 'phone')
+        .populate('agentId', 'name email')
+        .lean()
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error sending reply:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to send reply'
+    });
+  }
+}
+
+/**
+ * Close conversation
+ * PATCH /agent/conversations/:id/close
+ * 
+ * Closes the conversation and returns user to bot mode
+ */
+export async function closeConversation(req, res) {
+  try {
+    const conversationId = req.params.id;
+    const agent = req.agent;
+    
+    console.log(`[AgentAPI] Agent ${agent.email} closing conversation: ${conversationId}`);
+
+    // Find conversation
+    const conversation = await Conversation.findById(conversationId)
+      .populate('userId');
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        error: 'Conversation not found'
+      });
+    }
+
+    if (conversation.status === 'closed') {
+      return res.status(400).json({
+        success: false,
+        error: 'Conversation is already closed'
+      });
+    }
+
+    // Close conversation
+    conversation.status = 'closed';
+    conversation.unreadCount = 0;
+    await conversation.save();
+
+    // Update user: return to bot mode and reset state
+    const user = conversation.userId;
+    user.mode = 'bot';
+    user.state = 'idle';
+    await user.save();
+
+    console.log(`[AgentAPI] ✅ Conversation closed, user ${user.phone} returned to bot mode`);
+
+    // Emit Socket.IO event
+    const io = req.app.get('io');
+    if (io) {
+      io.to('agents').emit('conversation:updated', {
+        conversation: await Conversation.findById(conversation._id)
+          .populate('userId', 'phone language')
+          .lean()
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      conversation: await Conversation.findById(conversation._id)
+        .populate('userId', 'phone language')
+        .lean()
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error closing conversation:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to close conversation'
+    });
+  }
+}
+
+export default {
+  listConversations,
+  getConversation,
+  getMessages,
+  sendReply,
+  closeConversation
+};
+

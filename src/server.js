@@ -1,17 +1,29 @@
+import http from 'http';
 import app from './app.js';
 import config from './config/env.js';
 import { connectToMongoDB } from './db/mongo.js';
+import { initializeSocketIO } from './services/socket.service.js';
 
 async function startServer() {
   console.log('🚀 Starting Chatbot Part Scanner Server...\n');
 
   await connectToMongoDB();
 
-  const server = app.listen(config.port, () => {
+  // Create HTTP server (needed for Socket.IO)
+  const httpServer = http.createServer(app);
+
+  // Initialize Socket.IO for agent dashboard real-time updates
+  const io = initializeSocketIO(httpServer);
+  
+  // Make io available to routes via app.set
+  app.set('io', io);
+
+  const server = httpServer.listen(config.port, () => {
     console.log('\n✅ Server started successfully!');
     console.log(`📡 Port: ${config.port}`);
     console.log(`🌍 Environment: ${config.nodeEnv}`);
     console.log(`🔗 Health check: http://localhost:${config.port}/health`);
+    console.log(`🔌 Socket.IO ready for agent connections`);
     console.log('\n🤖 Chatbot Part Scanner is ready!\n');
   });
 
