@@ -93,11 +93,29 @@ async function sendViaTwilio(recipientPhone, messageText) {
   
   const client = twilio(accountSid, authToken);
   
-  // Normalize phone numbers for Twilio (needs whatsapp: prefix)
-  const normalizedTo = recipientPhone.startsWith('+') ? recipientPhone : `+${recipientPhone}`;
-  const normalizedFrom = whatsappNumber.startsWith('+') ? whatsappNumber : `+${whatsappNumber}`;
-  const twilioTo = normalizedTo.startsWith('whatsapp:') ? normalizedTo : `whatsapp:${normalizedTo}`;
-  const twilioFrom = normalizedFrom.startsWith('whatsapp:') ? normalizedFrom : `whatsapp:${normalizedFrom}`;
+  // Format the FROM number (should already be "whatsapp:+..." from env)
+  // If it already has whatsapp: prefix, use as-is
+  // Otherwise, add whatsapp: prefix and ensure + is present
+  let twilioFrom;
+  if (whatsappNumber.startsWith('whatsapp:')) {
+    twilioFrom = whatsappNumber; // Already correctly formatted
+  } else {
+    // Add whatsapp: prefix and ensure phone has +
+    const phoneWithPlus = whatsappNumber.startsWith('+') ? whatsappNumber : `+${whatsappNumber}`;
+    twilioFrom = `whatsapp:${phoneWithPlus}`;
+  }
+  
+  // Format the TO number
+  // Ensure it has + and whatsapp: prefix
+  const phoneWithPlus = recipientPhone.startsWith('+') ? recipientPhone : `+${recipientPhone}`;
+  const twilioTo = phoneWithPlus.startsWith('whatsapp:') ? phoneWithPlus : `whatsapp:${phoneWithPlus}`;
+
+  // Debug log to verify correct formatting
+  console.log('[AgentMessaging] Twilio payload:', { 
+    from: twilioFrom, 
+    to: twilioTo, 
+    bodyLength: messageText.length 
+  });
 
   const message = await client.messages.create({
     from: twilioFrom,
