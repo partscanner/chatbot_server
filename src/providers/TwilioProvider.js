@@ -22,7 +22,7 @@ export class TwilioProvider extends MessagingProvider {
     // Use test credentials if not configured (for testing purposes)
     this.accountSid = config.twilio.accountSid || process.env.TWILIO_ACCOUNT_SID || 'ACtest1234567890abcdef1234567890abcd';
     this.authToken = config.twilio.authToken || process.env.TWILIO_AUTH_TOKEN || 'test_auth_token_32_characters_long';
-    this.whatsappNumber = config.twilio.whatsappNumber || process.env.TWILIO_WHATSAPP_NUMBER || '+14155238886';
+    this.whatsappNumber = config.twilio.whatsappNumber || process.env.TWILIO_WHATSAPP_NUMBER || 'whatsapp:+14155238886';
     
     // Initialize Twilio client
     this.client = twilio(this.accountSid, this.authToken);
