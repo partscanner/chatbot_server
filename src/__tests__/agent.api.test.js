@@ -1,0 +1,501 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert';
+import request from 'supertest';
+import { connectToMongoDB, disconnectFromMongoDB } from '../db/mongo.js';
+import Agent from '../models/Agent.js';
+import User from '../models/User.js';
+import Conversation from '../models/Conversation.js';
+import ConversationMessage from '../models/ConversationMessage.js';
+import app from '../app.js';
+
+/**
+ * Agent API Tests
+ * 
+ * Tests the agent-facing REST API endpoints:
+ * - GET /agent/conversations - List conversations
+ * - GET /agent/conversations/:id - Get conversation details
+ * - GET /agent/conversations/:id/messages - Get messages
+ * - POST /agent/conversations/:id/reply - Send reply (mocked WhatsApp)
+ * - PATCH /agent/conversations/:id/close - Close conversation
+ */
+
+describe('Agent API', () => {
+  let testAgent;
+  let authToken;
+  const testEmail = 'agent-api-test@partscanner.test';
+  const testPassword = 'testpass123';
+  
+  const testPhone1 = '972557700860';
+  const testPhone2 = '972557700861';
+  let testUser1, testUser2;
+  let testConvo1, testConvo2;
+
+  before(async () => {
+    await connectToMongoDB();
+
+    // Create test agent
+    await Agent.deleteMany({ email: testEmail });
+    testAgent = await Agent.create({
+      email: testEmail,
+      name: 'API Test Agent',
+      passwordHash: testPassword,
+      role: 'agent',
+      isActive: true
+    });
+
+    // Login to get token
+    const loginResponse = await request(app)
+      .post('/auth/login')
+      .send({ email: testEmail, password: testPassword });
+    
+    authToken = loginResponse.body.token;
+
+    console.log('[Test] Agent API test agent created and authenticated');
+  });
+
+  after(async () => {
+    // Clean up
+    await Agent.deleteOne({ _id: testAgent._id });
+    await User.deleteMany({ phone: { $in: [testPhone1, testPhone2] } });
+    await Conversation.deleteMany({ userPhone: { $in: [testPhone1, testPhone2] } });
+    await ConversationMessage.deleteMany({});
+    await disconnectFromMongoDB();
+  });
+
+  beforeEach(async () => {
+    // Clean up and create fresh test data
+    await User.deleteMany({ phone: { $in: [testPhone1, testPhone2] } });
+    await Conversation.deleteMany({ userPhone: { $in: [testPhone1, testPhone2] } });
+    await ConversationMessage.deleteMany({});
+
+    // Create test users
+    testUser1 = await User.create({
+      phone: testPhone1,
+      language: 'he',
+      mode: 'human',
+      state: 'awaiting_part_for_new_car',
+      lastPlate: '12345678',
+      lastVehicle: { make: 'Toyota', model: 'Corolla', year: '2020' }
+    });
+
+    testUser2 = await User.create({
+      phone: testPhone2,
+      language: 'he',
+      mode: 'human',
+      state: 'idle',
+      lastPlate: '87654321'
+    });
+
+    // Create test conversations
+    testConvo1 = await Conversation.create({
+      userId: testUser1._id,
+      userPhone: testPhone1,
+      status: 'open',
+      plate: '12345678',
+      vehicle: { make: 'Toyota', model: 'Corolla', year: '2020' },
+      partDescription: 'Front bumper',
+      unreadCount: 2,
+      lastMessageAt: new Date(),
+      lastMessagePreview: 'I need a front bumper'
+    });
+
+    testConvo2 = await Conversation.create({
+      userId: testUser2._id,
+      userPhone: testPhone2,
+      status: 'open',
+      plate: '87654321',
+      unreadCount: 1,
+      lastMessageAt: new Date(Date.now() - 1000 * 60), // 1 minute ago
+      lastMessagePreview: 'Looking for parts'
+    });
+
+    // Create some messages for testConvo1
+    await ConversationMessage.create({
+      conversationId: testConvo1._id,
+      direction: 'inbound',
+      text: 'I need a front bumper',
+      userId: testUser1._id
+    });
+
+    await ConversationMessage.create({
+      conversationId: testConvo1._id,
+      direction: 'inbound',
+      text: 'For my 2020 Toyota Corolla',
+      userId: testUser1._id
+    });
+  });
+
+  describe('GET /agent/conversations', () => {
+    it('should require authentication', async () => {
+      const response = await request(app)
+        .get('/agent/conversations')
+        .expect('Content-Type', /json/)
+        .expect(401);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error);
+    });
+
+    it('should list open conversations', async () => {
+      const response = await request(app)
+        .get('/agent/conversations')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect('Content-Type', /json/)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(Array.isArray(response.body.items));
+      assert.strictEqual(response.body.items.length, 2);
+      
+      // Should be sorted by lastMessageAt descending
+      const firstConvo = response.body.items[0];
+      const secondConvo = response.body.items[1];
+      assert.ok(
+        new Date(firstConvo.lastMessageAt) >= new Date(secondConvo.lastMessageAt),
+        'Should be sorted by lastMessageAt desc'
+      );
+
+      // Verify structure
+      assert.strictEqual(firstConvo.status, 'open');
+      assert.ok(firstConvo.userPhone);
+      assert.ok(firstConvo.lastMessagePreview);
+    });
+
+    it('should filter by status', async () => {
+      // Close one conversation
+      testConvo2.status = 'closed';
+      await testConvo2.save();
+
+      const response = await request(app)
+        .get('/agent/conversations?status=open')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.items.length, 1);
+      assert.strictEqual(response.body.items[0].status, 'open');
+    });
+
+    it('should support pagination', async () => {
+      const response = await request(app)
+        .get('/agent/conversations?page=1&pageSize=1')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.items.length, 1);
+      assert.strictEqual(response.body.page, 1);
+      assert.strictEqual(response.body.pageSize, 1);
+      assert.strictEqual(response.body.total, 2);
+    });
+
+    it('should return 400 for invalid status', async () => {
+      const response = await request(app)
+        .get('/agent/conversations?status=invalid')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error);
+    });
+  });
+
+  describe('GET /agent/conversations/:id', () => {
+    it('should require authentication', async () => {
+      await request(app)
+        .get(`/agent/conversations/${testConvo1._id}`)
+        .expect(401);
+    });
+
+    it('should return conversation details', async () => {
+      const response = await request(app)
+        .get(`/agent/conversations/${testConvo1._id}`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(response.body.conversation);
+      
+      const convo = response.body.conversation;
+      assert.strictEqual(convo._id.toString(), testConvo1._id.toString());
+      assert.strictEqual(convo.userPhone, testPhone1);
+      assert.strictEqual(convo.status, 'open');
+      assert.strictEqual(convo.plate, '12345678');
+      assert.ok(convo.vehicle);
+      assert.strictEqual(convo.vehicle.make, 'Toyota');
+    });
+
+    it('should return 404 for non-existent conversation', async () => {
+      const fakeId = '507f1f77bcf86cd799439011';
+      const response = await request(app)
+        .get(`/agent/conversations/${fakeId}`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(404);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error);
+    });
+  });
+
+  describe('GET /agent/conversations/:id/messages', () => {
+    it('should require authentication', async () => {
+      await request(app)
+        .get(`/agent/conversations/${testConvo1._id}/messages`)
+        .expect(401);
+    });
+
+    it('should return messages for conversation', async () => {
+      const response = await request(app)
+        .get(`/agent/conversations/${testConvo1._id}/messages`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(Array.isArray(response.body.messages));
+      assert.strictEqual(response.body.messages.length, 2);
+      
+      // Should be ordered ascending by createdAt
+      const firstMsg = response.body.messages[0];
+      const secondMsg = response.body.messages[1];
+      assert.ok(
+        new Date(firstMsg.createdAt) <= new Date(secondMsg.createdAt),
+        'Should be ordered by createdAt asc'
+      );
+
+      // Verify structure
+      assert.strictEqual(firstMsg.direction, 'inbound');
+      assert.strictEqual(firstMsg.text, 'I need a front bumper');
+    });
+
+    it('should support limit parameter', async () => {
+      const response = await request(app)
+        .get(`/agent/conversations/${testConvo1._id}/messages?limit=1`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.messages.length, 1);
+    });
+
+    it('should return 404 for non-existent conversation', async () => {
+      const fakeId = '507f1f77bcf86cd799439011';
+      await request(app)
+        .get(`/agent/conversations/${fakeId}/messages`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(404);
+    });
+  });
+
+  describe('POST /agent/conversations/:id/reply', () => {
+    it('should require authentication', async () => {
+      await request(app)
+        .post(`/agent/conversations/${testConvo1._id}/reply`)
+        .send({ text: 'Test reply' })
+        .expect(401);
+    });
+
+    it('should create outbound message', async () => {
+      const replyText = 'We have several options for front bumpers';
+
+      const response = await request(app)
+        .post(`/agent/conversations/${testConvo1._id}/reply`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ text: replyText })
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(response.body.message);
+      
+      const message = response.body.message;
+      assert.strictEqual(message.direction, 'outbound');
+      assert.strictEqual(message.text, replyText);
+      assert.ok(message.agentId);
+
+      // Verify message in database
+      const dbMessage = await ConversationMessage.findById(message._id);
+      assert.ok(dbMessage);
+      assert.strictEqual(dbMessage.direction, 'outbound');
+      assert.strictEqual(dbMessage.agentId.toString(), testAgent._id.toString());
+    });
+
+    it('should update conversation lastMessageAt and preview', async () => {
+      const replyText = 'Test reply for preview';
+      const originalLastMessageAt = testConvo1.lastMessageAt;
+
+      // Wait a bit to ensure time difference
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      await request(app)
+        .post(`/agent/conversations/${testConvo1._id}/reply`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ text: replyText })
+        .expect(200);
+
+      const updatedConvo = await Conversation.findById(testConvo1._id);
+      assert.ok(updatedConvo.lastMessageAt > originalLastMessageAt);
+      assert.ok(updatedConvo.lastMessagePreview.includes(replyText));
+    });
+
+    it('should return 400 with empty text', async () => {
+      const response = await request(app)
+        .post(`/agent/conversations/${testConvo1._id}/reply`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ text: '' })
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error);
+    });
+
+    it('should return 400 with missing text', async () => {
+      await request(app)
+        .post(`/agent/conversations/${testConvo1._id}/reply`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({})
+        .expect(400);
+    });
+
+    it('should return 404 for non-existent conversation', async () => {
+      const fakeId = '507f1f77bcf86cd799439011';
+      await request(app)
+        .post(`/agent/conversations/${fakeId}/reply`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ text: 'Test' })
+        .expect(404);
+    });
+
+    it('should return 400 for closed conversation', async () => {
+      testConvo1.status = 'closed';
+      await testConvo1.save();
+
+      const response = await request(app)
+        .post(`/agent/conversations/${testConvo1._id}/reply`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ text: 'Test reply' })
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error);
+    });
+  });
+
+  describe('PATCH /agent/conversations/:id/close', () => {
+    it('should require authentication', async () => {
+      await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/close`)
+        .expect(401);
+    });
+
+    it('should close conversation and return user to bot mode', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/close`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(response.body.conversation);
+      
+      const conversation = response.body.conversation;
+      assert.strictEqual(conversation.status, 'closed');
+      assert.strictEqual(conversation.unreadCount, 0);
+
+      // Verify in database
+      const dbConvo = await Conversation.findById(testConvo1._id);
+      assert.strictEqual(dbConvo.status, 'closed');
+      assert.strictEqual(dbConvo.unreadCount, 0);
+
+      // Verify user mode changed
+      const user = await User.findById(testUser1._id);
+      assert.strictEqual(user.mode, 'bot');
+      assert.strictEqual(user.state, 'idle');
+    });
+
+    it('should return 404 for non-existent conversation', async () => {
+      const fakeId = '507f1f77bcf86cd799439011';
+      await request(app)
+        .patch(`/agent/conversations/${fakeId}/close`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(404);
+    });
+
+    it('should return 400 for already closed conversation', async () => {
+      // Close it first
+      await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/close`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      // Try to close again
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/close`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error);
+    });
+
+    it('should reset user state to idle', async () => {
+      // Ensure user has specific state
+      testUser1.state = 'awaiting_part_for_saved_car';
+      await testUser1.save();
+
+      await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/close`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      const user = await User.findById(testUser1._id);
+      assert.strictEqual(user.state, 'idle');
+      assert.strictEqual(user.mode, 'bot');
+    });
+  });
+
+  describe('Authorization', () => {
+    it('should reject requests without Bearer prefix', async () => {
+      await request(app)
+        .get('/agent/conversations')
+        .set('Authorization', authToken) // Missing "Bearer "
+        .expect(401);
+    });
+
+    it('should reject requests with invalid token', async () => {
+      await request(app)
+        .get('/agent/conversations')
+        .set('Authorization', 'Bearer invalid-token')
+        .expect(401);
+    });
+  });
+
+  describe('Multiple Conversations', () => {
+    it('should handle multiple open conversations correctly', async () => {
+      // Create more conversations
+      const user3 = await User.create({ phone: '972557700862', mode: 'human' });
+      const user4 = await User.create({ phone: '972557700863', mode: 'human' });
+
+      await Conversation.create({
+        userId: user3._id,
+        userPhone: '972557700862',
+        status: 'open',
+        lastMessageAt: new Date(Date.now() - 2000)
+      });
+
+      await Conversation.create({
+        userId: user4._id,
+        userPhone: '972557700863',
+        status: 'open',
+        lastMessageAt: new Date(Date.now() - 3000)
+      });
+
+      const response = await request(app)
+        .get('/agent/conversations?status=open')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.ok(response.body.items.length >= 4);
+      assert.strictEqual(response.body.success, true);
+
+      // Clean up
+      await User.deleteMany({ phone: { $in: ['972557700862', '972557700863'] } });
+      await Conversation.deleteMany({ userPhone: { $in: ['972557700862', '972557700863'] } });
+    });
+  });
+});
+

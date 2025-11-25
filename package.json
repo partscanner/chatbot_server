@@ -41,5 +41,8 @@
     "nodemailer": "^7.0.10",
     "socket.io": "^4.8.1",
     "twilio": "^5.3.7"
+  },
+  "devDependencies": {
+    "supertest": "^7.1.4"
   }
 }

@@ -583,13 +583,8 @@ export async function handleStudioMessage(phone, messageBody) {
     console.log(`[StudioConvo] User lastPlate: ${user.lastPlate || 'none'}`);
     console.log(`[StudioConvo] User lastVehicle: ${user.lastVehicle ? JSON.stringify(user.lastVehicle) : 'none'}`);
     
-    // Check if user is in human mode (conversation with agent)
-    if (user.mode === 'human') {
-      console.log(`[StudioConvo] 👤 User is in HUMAN mode, routing to agent conversation`);
-      return await handleHumanModeMessage(user, messageBody);
-    }
-    
     // Global reset command check: "חדש" or "New" (case-insensitive)
+    // IMPORTANT: Check this BEFORE human mode, so users can reset from human mode
     const rawText = (messageBody || '').trim();
     const lower = rawText.toLowerCase();
     const isResetCommand = lower === 'new' || lower === 'חדש';
@@ -616,6 +611,13 @@ export async function handleStudioMessage(phone, messageBody) {
         handoff: false,
         handoff_message: null
       };
+    }
+    
+    // Check if user is in human mode (conversation with agent)
+    // This check comes AFTER reset command so users can reset from human mode
+    if (user.mode === 'human') {
+      console.log(`[StudioConvo] 👤 User is in HUMAN mode, routing to agent conversation`);
+      return await handleHumanModeMessage(user, messageBody);
     }
     
     // Route to appropriate handler based on state
