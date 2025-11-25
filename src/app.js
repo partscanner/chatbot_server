@@ -8,8 +8,14 @@ import authRoutes from './routes/auth.routes.js';
 import agentRoutes from './routes/agent.routes.js';
 import { adminAuth } from './middleware/adminAuth.js';
 import config from './config/env.js';
+import { corsMiddleware } from './config/cors.js';
 
 const app = express();
+
+// CORS configuration - must be applied BEFORE routes
+// Allows Agent Dashboard frontend to communicate with backend API
+// The cors middleware automatically handles preflight OPTIONS requests
+app.use(corsMiddleware);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

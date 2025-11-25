@@ -11,6 +11,7 @@
 import { Server } from 'socket.io';
 import { verifyToken } from '../utils/jwt.js';
 import Agent from '../models/Agent.js';
+import { socketCorsConfig } from '../config/cors.js';
 
 let io = null;
 
@@ -20,12 +21,9 @@ let io = null;
  * @returns {object} Socket.IO server instance
  */
 export function initializeSocketIO(httpServer) {
+  // Use centralized CORS configuration for consistency with Express REST API
   io = new Server(httpServer, {
-    cors: {
-      origin: process.env.DASHBOARD_URL || '*',
-      methods: ['GET', 'POST'],
-      credentials: true
-    }
+    cors: socketCorsConfig
   });
 
   // Authentication middleware
