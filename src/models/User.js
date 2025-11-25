@@ -54,6 +54,12 @@ const userSchema = new mongoose.Schema({
     enum: ['idle', 'awaiting_plate', 'menu_for_saved_car', 'awaiting_part_for_saved_car', 'awaiting_part_for_new_car'],
     default: 'idle'
   },
+  // Mode: 'bot' for bot interaction, 'human' when handed off to human agent
+  mode: {
+    type: String,
+    enum: ['bot', 'human'],
+    default: 'bot'
+  },
   lastPlate: {
     type: String,
     default: null

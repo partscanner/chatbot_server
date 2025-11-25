@@ -19,6 +19,7 @@ import PartRequest from '../models/PartRequest.js';
 import { getMessage } from '../i18n/index.js';
 import { fetchVehicleByPlate } from './vehicle.service.js';
 import { isValidIsraeliPlate } from '../utils/licensePlate.js';
+import { createHandoffConversation, handleHumanModeMessage } from './human.handoff.service.js';
 
 /**
  * Appends the restart hint to user-facing replies.
@@ -369,11 +370,20 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
   console.log(`[StudioConvo] Customer reply (WhatsApp): "${customerReply.substring(0, 80)}..."`);
   console.log(`[StudioConvo] Agent summary (internal only): "${agentSummary.substring(0, 80)}..."`);
   
+  // Create handoff conversation for agent dashboard
+  try {
+    await createHandoffConversation(user, partDescription, agentSummary);
+    console.log(`[StudioConvo] Handoff conversation created for agent dashboard`);
+  } catch (error) {
+    console.error(`[StudioConvo] Error creating handoff conversation:`, error);
+    // Don't fail the whole flow, just log
+  }
+  
   // Reset state to idle for next conversation
   user.state = 'idle';
   await user.save();
   
-  // Create PartRequest record for tracking
+  // Create PartRequest record for tracking (legacy, still used)
   try {
     // Find or create a session for this user
     let session = await Session.findOne({ user: user._id, status: 'active' });
@@ -476,11 +486,20 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
   console.log(`[StudioConvo] Customer reply (WhatsApp): "${customerReply.substring(0, 80)}..."`);
   console.log(`[StudioConvo] Agent summary (internal only): "${agentSummary.substring(0, 80)}..."`);
   
+  // Create handoff conversation for agent dashboard
+  try {
+    await createHandoffConversation(user, partDescription, agentSummary);
+    console.log(`[StudioConvo] Handoff conversation created for agent dashboard`);
+  } catch (error) {
+    console.error(`[StudioConvo] Error creating handoff conversation:`, error);
+    // Don't fail the whole flow, just log
+  }
+  
   // Reset state to idle for next conversation
   user.state = 'idle';
   await user.save();
   
-  // Create PartRequest record for tracking
+  // Create PartRequest record for tracking (legacy, still used)
   try {
     // Find or create a session for this user
     let session = await Session.findOne({ user: user._id, status: 'active' });
@@ -560,10 +579,12 @@ export async function handleStudioMessage(phone, messageBody) {
     
     console.log(`[StudioConvo] User loaded - phone: ${user.phone}`);
     console.log(`[StudioConvo] User current state: ${user.state}`);
+    console.log(`[StudioConvo] User current mode: ${user.mode || 'bot'}`);
     console.log(`[StudioConvo] User lastPlate: ${user.lastPlate || 'none'}`);
     console.log(`[StudioConvo] User lastVehicle: ${user.lastVehicle ? JSON.stringify(user.lastVehicle) : 'none'}`);
     
     // Global reset command check: "חדש" or "New" (case-insensitive)
+    // IMPORTANT: Check this BEFORE human mode, so users can reset from human mode
     const rawText = (messageBody || '').trim();
     const lower = rawText.toLowerCase();
     const isResetCommand = lower === 'new' || lower === 'חדש';
@@ -571,10 +592,12 @@ export async function handleStudioMessage(phone, messageBody) {
     if (isResetCommand) {
       console.log(`[StudioConvo] 🔄 Global reset command detected: "${rawText}"`);
       console.log(`[StudioConvo] Resetting user state from "${user.state}" to "idle"`);
+      console.log(`[StudioConvo] Resetting user mode from "${user.mode}" to "bot"`);
       console.log(`[StudioConvo] Clearing lastPlate and lastVehicle`);
       
-      // Reset state to idle and clear vehicle data
+      // Reset state to idle, return to bot mode, and clear vehicle data
       user.state = 'idle';
+      user.mode = 'bot';
       user.lastPlate = null;
       user.lastVehicle = null;
       await user.save();
@@ -588,6 +611,13 @@ export async function handleStudioMessage(phone, messageBody) {
         handoff: false,
         handoff_message: null
       };
+    }
+    
+    // Check if user is in human mode (conversation with agent)
+    // This check comes AFTER reset command so users can reset from human mode
+    if (user.mode === 'human') {
+      console.log(`[StudioConvo] 👤 User is in HUMAN mode, routing to agent conversation`);
+      return await handleHumanModeMessage(user, messageBody);
     }
     
     // Route to appropriate handler based on state

@@ -4,6 +4,8 @@ import adminPartRequestsRoutes from './routes/admin.partRequests.routes.js';
 import humanReplyRoutes from './routes/human.reply.routes.js';
 import debugRoutes from './routes/debug.routes.js';
 import studioRoutes from './routes/studio.routes.js';
+import authRoutes from './routes/auth.routes.js';
+import agentRoutes from './routes/agent.routes.js';
 import { adminAuth } from './middleware/adminAuth.js';
 import config from './config/env.js';
 
@@ -33,6 +35,14 @@ app.use('/webhooks/twilio/whatsapp', whatsappRoutes);
 // Studio calls /studio/bot-webhook to execute bot logic via HTTP
 app.use('/studio', studioRoutes);
 console.log('🎭 Twilio Studio integration enabled at /studio/*');
+
+// Agent authentication routes
+app.use('/auth', authRoutes);
+console.log('🔐 Agent auth enabled at /auth/*');
+
+// Agent dashboard API routes (protected by agentAuth middleware)
+app.use('/agent', agentRoutes);
+console.log('👥 Agent dashboard API enabled at /agent/*');
 
 // Admin API routes (protected by adminAuth middleware)
 app.use('/admin/part-requests', adminAuth, adminPartRequestsRoutes);
