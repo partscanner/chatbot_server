@@ -42,23 +42,26 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
         status: 'open',
         lastMessageAt: new Date(),
         lastMessagePreview: messageBody.substring(0, 100),
-        unreadCount: 1,
+        lastMessageDirection: 'inbound', // First message is from customer
+        unreadCount: 1, // One unread message from customer
         plate: user.lastPlate,
         vehicle: user.lastVehicle,
         partDescription: messageBody // The part request text
       });
 
       console.log(`[HumanHandoff] ✅ New conversation created: ${conversation._id}`);
+      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=1`);
 
       // Emit Socket.IO event for new conversation
       emitConversationNew(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
         .lean());
     } else {
-      // Update existing conversation
+      // Update existing conversation with inbound message
       conversation.lastMessageAt = new Date();
       conversation.lastMessagePreview = messageBody.substring(0, 100);
-      conversation.unreadCount += 1;
+      conversation.lastMessageDirection = 'inbound'; // Message is from customer
+      conversation.unreadCount += 1; // Increment unread count for agent
       
       // Update context if available
       if (user.lastPlate) conversation.plate = user.lastPlate;
@@ -67,6 +70,7 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       await conversation.save();
 
       console.log(`[HumanHandoff] Updated existing conversation: ${conversation._id}`);
+      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}`);
 
       // Emit Socket.IO event for updated conversation
       emitConversationUpdated(await Conversation.findById(conversation._id)
@@ -129,20 +133,26 @@ export async function handleHumanModeMessage(user, messageBody) {
         status: 'open',
         lastMessageAt: new Date(),
         lastMessagePreview: messageBody.substring(0, 100),
+        lastMessageDirection: 'inbound', // Message from customer
         unreadCount: 1,
         plate: user.lastPlate,
         vehicle: user.lastVehicle
       });
 
+      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=1`);
+
       emitConversationNew(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
         .lean());
     } else {
-      // Update existing conversation
+      // Update existing conversation with new inbound message
       conversation.lastMessageAt = new Date();
       conversation.lastMessagePreview = messageBody.substring(0, 100);
-      conversation.unreadCount += 1;
+      conversation.lastMessageDirection = 'inbound'; // Message is from customer
+      conversation.unreadCount += 1; // Increment for each customer message
       await conversation.save();
+
+      console.log(`[HumanHandoff] 📊 Updated: lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}`);
 
       emitConversationUpdated(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')

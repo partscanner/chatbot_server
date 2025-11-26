@@ -115,6 +115,27 @@ export async function listConversations(req, res) {
 
     console.log(`[AgentAPI] Found ${items.length} conversations (total: ${total})`);
 
+    // Defensive: Fill in lastMessageDirection if undefined (for old conversations)
+    for (const conversation of items) {
+      if (conversation.lastMessageDirection === null || conversation.lastMessageDirection === undefined) {
+        console.warn(`[AgentAPI] ⚠️  Conversation ${conversation._id} has undefined lastMessageDirection, deriving from messages`);
+        
+        // Try to get the last message for this conversation
+        const lastMessage = await ConversationMessage.findOne({
+          conversationId: conversation._id
+        }).sort({ createdAt: -1 }).lean();
+        
+        if (lastMessage) {
+          conversation.lastMessageDirection = lastMessage.direction;
+          console.log(`[AgentAPI] 📊 Derived lastMessageDirection='${lastMessage.direction}' from last message`);
+        } else {
+          // Default to 'inbound' if no messages found
+          conversation.lastMessageDirection = 'inbound';
+          console.log(`[AgentAPI] 📊 No messages found, defaulting to 'inbound'`);
+        }
+      }
+    }
+
     return res.status(200).json({
       success: true,
       items,
@@ -285,13 +306,15 @@ export async function sendReply(req, res) {
       agentId: agent._id
     });
 
-    // Update conversation
+    // Update conversation after agent reply
     conversation.lastMessageAt = new Date();
     conversation.lastMessagePreview = text.trim().substring(0, 100);
-    // Note: unreadCount stays as-is (tracks customer unread messages for agent)
+    conversation.lastMessageDirection = 'outbound'; // Last message is from agent
+    conversation.unreadCount = 0; // Reset unread - agent has responded to all messages
     await conversation.save();
 
     console.log(`[AgentAPI] ✅ Reply sent successfully`);
+    console.log(`[AgentAPI] 📊 Updated conversation: lastMessageDirection='outbound', unreadCount=0 (reset)`);
 
     // Emit Socket.IO events (will be handled by socket service)
     const io = req.app.get('io');

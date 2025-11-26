@@ -9,6 +9,16 @@ import mongoose from 'mongoose';
  * Status:
  * - open: Currently active, agent can reply
  * - closed: Conversation ended, user returned to bot
+ * 
+ * Unread Count Logic:
+ * - Increments when customer sends inbound message
+ * - Resets to 0 when agent sends outbound reply
+ * - Represents "messages from customer since last agent reply"
+ * 
+ * Last Message Direction:
+ * - 'inbound': Last message was from customer
+ * - 'outbound': Last message was from agent
+ * - Used by frontend to determine if unread badge should show
  */
 
 const conversationSchema = new mongoose.Schema({
@@ -38,7 +48,15 @@ const conversationSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
-  // Unread count for agent (increments when customer sends message)
+  // Direction of the last message ('inbound' from customer or 'outbound' from agent)
+  // Used with unreadCount to determine if unread badge should show in frontend
+  lastMessageDirection: {
+    type: String,
+    enum: ['inbound', 'outbound'],
+    default: null
+  },
+  // Unread count for agent (increments when customer sends message, resets when agent replies)
+  // Represents "number of customer messages since last agent reply"
   unreadCount: {
     type: Number,
     default: 0
