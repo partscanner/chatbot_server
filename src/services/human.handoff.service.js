@@ -22,6 +22,7 @@ import { emitConversationNew, emitConversationUpdated, emitMessageNew } from './
 export async function createHandoffConversation(user, messageBody, handoffMessage) {
   try {
     console.log(`[HumanHandoff] Creating handoff conversation for user: ${user.phone}`);
+    console.log(`[HumanHandoff] 💬 Part description (will be stored as partDescription): "${messageBody}"`);
 
     // Set user to human mode
     user.mode = 'human';
@@ -110,6 +111,8 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
 export async function handleHumanModeMessage(user, messageBody) {
   try {
     console.log(`[HumanHandoff] Handling message in human mode for user: ${user.phone}`);
+    console.log(`[HumanHandoff] 💬 Incoming message text: "${messageBody}"`);
+    console.log(`[HumanHandoff] 💬 Message length: ${messageBody ? messageBody.length : 0} characters`);
 
     // Find or create open conversation
     let conversation = await Conversation.findOne({
@@ -146,7 +149,9 @@ export async function handleHumanModeMessage(user, messageBody) {
         .lean());
     }
 
-    // Create message record
+    // Create message record with the ACTUAL incoming text from Twilio
+    console.log(`[HumanHandoff] 💾 Creating message with text: "${messageBody}"`);
+    
     const message = await ConversationMessage.create({
       conversationId: conversation._id,
       direction: 'inbound',
@@ -154,7 +159,7 @@ export async function handleHumanModeMessage(user, messageBody) {
       userId: user._id
     });
 
-    console.log(`[HumanHandoff] ✅ Message saved, conversation updated`);
+    console.log(`[HumanHandoff] ✅ Message saved with ID: ${message._id}, text: "${message.text}"`);
 
     // Emit Socket.IO event for new message
     emitMessageNew(
@@ -164,20 +169,24 @@ export async function handleHumanModeMessage(user, messageBody) {
         .lean()
     );
 
-    // Return neutral response for Studio (don't send message, agent will reply)
+    // Return neutral response for Studio
+    // IMPORTANT: handoff is FALSE because the handoff already happened
+    // We don't want Studio to think this is a NEW handoff and resend summary messages
+    console.log(`[HumanHandoff] Returning empty response to Studio (agent will reply via dashboard)`);
+    
     return {
-      reply: '', // Empty reply - agent will respond
-      handoff: true, // Keep handoff flag true
-      handoff_message: null
+      reply: '', // Empty reply - agent will respond via dashboard
+      handoff: false, // NOT a new handoff - user is already in human mode
+      handoff_message: null // No summary needed - conversation already exists
     };
 
   } catch (error) {
     console.error('[HumanHandoff] Error handling human mode message:', error);
     
-    // Return safe fallback
+    // Return safe fallback - NOT a new handoff
     return {
       reply: 'תודה על הודעתך. נציג שירות יחזור אליך בהקדם.',
-      handoff: true,
+      handoff: false, // NOT a new handoff - user already in human mode
       handoff_message: null
     };
   }

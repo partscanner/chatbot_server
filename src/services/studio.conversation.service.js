@@ -367,13 +367,14 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
     `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
     `📱 לקוח: ${user.phone}`;
   
-  console.log(`[StudioConvo] Customer reply (WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo] Agent summary (internal only): "${agentSummary.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] 👨‍💼 Agent summary (internal only, NEVER sent to customer): "${agentSummary.substring(0, 80)}..."`);
   
   // Create handoff conversation for agent dashboard
+  // IMPORTANT: agentSummary is stored internally for agents, NOT sent via WhatsApp
   try {
     await createHandoffConversation(user, partDescription, agentSummary);
-    console.log(`[StudioConvo] Handoff conversation created for agent dashboard`);
+    console.log(`[StudioConvo] ✅ Handoff conversation created for agent dashboard`);
   } catch (error) {
     console.error(`[StudioConvo] Error creating handoff conversation:`, error);
     // Don't fail the whole flow, just log
@@ -483,13 +484,14 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
     `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
     `📱 לקוח: ${user.phone}`;
   
-  console.log(`[StudioConvo] Customer reply (WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo] Agent summary (internal only): "${agentSummary.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] 👨‍💼 Agent summary (internal only, NEVER sent to customer): "${agentSummary.substring(0, 80)}..."`);
   
   // Create handoff conversation for agent dashboard
+  // IMPORTANT: agentSummary is stored internally for agents, NOT sent via WhatsApp
   try {
     await createHandoffConversation(user, partDescription, agentSummary);
-    console.log(`[StudioConvo] Handoff conversation created for agent dashboard`);
+    console.log(`[StudioConvo] ✅ Handoff conversation created for agent dashboard`);
   } catch (error) {
     console.error(`[StudioConvo] Error creating handoff conversation:`, error);
     // Don't fail the whole flow, just log
@@ -642,7 +644,13 @@ export async function handleStudioMessage(phone, messageBody) {
       } else {
         // User has an open conversation, route to human handoff
         console.log(`[StudioConvo] Open conversation found: ${openConversation._id}, routing to agent`);
-        return await handleHumanModeMessage(user, messageBody);
+        console.log(`[StudioConvo] 💬 Passing message to handleHumanModeMessage: "${messageBody}"`);
+        
+        const humanModeResponse = await handleHumanModeMessage(user, messageBody);
+        
+        console.log(`[StudioConvo] ✅ Human mode response - reply: "${humanModeResponse.reply}", handoff: ${humanModeResponse.handoff}, handoff_message: ${humanModeResponse.handoff_message ? 'present' : 'null'}`);
+        
+        return humanModeResponse;
       }
     }
     
