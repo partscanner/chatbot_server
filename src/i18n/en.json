@@ -1,6 +1,6 @@
 {
-  "welcome": "Hello! 👋\nI'm here to help you find spare parts for your vehicle.\n\nPlease send me your vehicle license plate number (7 digits).",
-  "welcomeFirstMessage": "Hello! 👋\nI'm here to help you find spare parts for your vehicle.\n\nPlease send me your vehicle license plate number (7-8 digits).",
+  "welcome": "Hi, this is PartScanner 😊\nWe'll help you find the right parts for your car.\nSend me your license plate number (7–8 digits) and we'll continue from there.",
+  "welcomeFirstMessage": "Hi, this is PartScanner 😊\nWe'll help you find the right parts for your car.\nSend me your license plate number (7–8 digits) and we'll continue from there.",
   "invalidPlate": "❌ Invalid license plate number.\nPlease send 7 digits only.",
   "plateReceived": "✅ Thank you! I received the license plate: {plate}",
   "checkingVehicle": "🔍 Checking your vehicle...\nJust a moment!",
@@ -11,7 +11,7 @@
   "reuseVehicleButtonChange": "Change vehicle",
   "vehicleChoiceInvalid": "Please use the buttons below to choose whether to use this car or change to a different one.",
   "askPart": "What spare part do you need? 🔧\n\nDescribe the part in words or send a photo.",
-  "partReceived": "✅ Got your request!\n\nI'm transferring you to our specialist who will contact you shortly.\n\nThank you! 😊",
+  "partReceived": "Great! I've got all the details and I'm now looking for the exact part for your car.\nThis might take a little while — a human specialist will get back to you with suitable options. 😊",
   "handoffInfo": "📞 Our specialist will contact you soon.\n\nYour details have been saved in the system.\nEstimated wait time: 10-30 minutes.",
   "sessionExpired": "⏰ Your session has expired.\n\nIf you still need help, please send your vehicle license plate number again.",
   "sessionIdleQuestion": "⏰ It's been a while since our last conversation.\n\nReply:\n1️⃣ to start a new request\n2️⃣ to continue the previous conversation",

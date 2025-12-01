@@ -351,15 +351,15 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build vehicle string
+  // Build vehicle string for agent summary
   const vehicle = user.lastVehicle || {};
   const make = vehicle.make || '';
   const model = vehicle.model || '';
   const year = vehicle.year || '';
   const vehicleDesc = [make, model, year].filter(Boolean).join(' ');
   
-  // Customer-facing message (WhatsApp user sees this)
-  const customerReply = `מעולה! אנחנו כבר מחפשים עבורך את החלק "${partDescription}" לרכב ${vehicleDesc || 'שלך'}. נציג אנושי יחזור אליך עם הצעות לחלקים מתאימים 😊`;
+  // Customer-facing message (WhatsApp user sees this) - using i18n
+  const customerReply = getMessage(user.language || 'he', 'partReceived', {});
   
   // Agent summary (ONLY for internal use, NOT sent to customer)
   const agentSummary = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
@@ -468,15 +468,15 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build vehicle string
+  // Build vehicle string for agent summary
   const vehicle = user.lastVehicle || {};
   const make = vehicle.make || '';
   const model = vehicle.model || '';
   const year = vehicle.year || '';
   const vehicleDesc = [make, model, year].filter(Boolean).join(' ');
   
-  // Customer-facing message (WhatsApp user sees this)
-  const customerReply = `מעולה! אנחנו כבר מחפשים עבורך את החלק "${partDescription}" לרכב ${vehicleDesc || 'שלך'}. נציג אנושי יחזור אליך עם הצעות לחלקים מתאימים 😊`;
+  // Customer-facing message (WhatsApp user sees this) - using i18n
+  const customerReply = getMessage(user.language || 'he', 'partReceived', {});
   
   // Agent summary (ONLY for internal use, NOT sent to customer)
   const agentSummary = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
