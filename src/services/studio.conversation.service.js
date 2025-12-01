@@ -351,27 +351,19 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build vehicle string for agent summary
-  const vehicle = user.lastVehicle || {};
-  const make = vehicle.make || '';
-  const model = vehicle.model || '';
-  const year = vehicle.year || '';
-  const vehicleDesc = [make, model, year].filter(Boolean).join(' ');
-  
   // Customer-facing message (WhatsApp user sees this) - using i18n
   const customerReply = getMessage(user.language || 'he', 'partReceived', {});
   
-  // Agent summary (ONLY for internal use, NOT sent to customer)
-  const agentSummary = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
-    `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
-    `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
-    `📱 לקוח: ${user.phone}`;
+  // No longer generating formatted agentSummary - frontend will build panel from raw fields
+  const agentSummary = null;
+  
+  const vehicle = user.lastVehicle || {};
   
   console.log(`[StudioConvo] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo] 👨‍💼 Agent summary (internal only, NEVER sent to customer): "${agentSummary.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] 🤝 Creating handoff conversation for agent dashboard`);
   
   // Create handoff conversation for agent dashboard
-  // IMPORTANT: agentSummary is stored internally for agents, NOT sent via WhatsApp
+  // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
   try {
     await createHandoffConversation(user, partDescription, agentSummary);
     console.log(`[StudioConvo] ✅ Handoff conversation created for agent dashboard`);
@@ -427,17 +419,17 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
     session.mode = 'HUMAN';
     await session.save();
     
-    console.log(`[StudioConvo] PartRequest created with agentSummary, session marked for handoff`);
+    console.log(`[StudioConvo] PartRequest created, session marked for handoff`);
   } catch (error) {
     console.error(`[StudioConvo] Error creating PartRequest:`, error);
     // Don't fail the whole flow, just log
   }
   
-  // Return: customerReply goes to WhatsApp user, agentSummary only for internal/agents
+  // Return: customerReply goes to WhatsApp user, no formatted summary (frontend builds panel)
   return {
     reply: customerReply,
     handoff: true,
-    handoff_message: agentSummary
+    handoff_message: null
   };
 }
 
@@ -468,27 +460,19 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
   
   console.log(`[StudioConvo] Part description received: "${partDescription}"`);
   
-  // Build vehicle string for agent summary
-  const vehicle = user.lastVehicle || {};
-  const make = vehicle.make || '';
-  const model = vehicle.model || '';
-  const year = vehicle.year || '';
-  const vehicleDesc = [make, model, year].filter(Boolean).join(' ');
-  
   // Customer-facing message (WhatsApp user sees this) - using i18n
   const customerReply = getMessage(user.language || 'he', 'partReceived', {});
   
-  // Agent summary (ONLY for internal use, NOT sent to customer)
-  const agentSummary = `🔔 לקוח מחפש חלק: "${partDescription}"\n\n` +
-    `🚗 רכב: ${vehicleDesc || 'לא זמין'}\n` +
-    `📛 מספר רישוי: ${user.lastPlate || 'לא זמין'}\n` +
-    `📱 לקוח: ${user.phone}`;
+  // No longer generating formatted agentSummary - frontend will build panel from raw fields
+  const agentSummary = null;
+  
+  const vehicle = user.lastVehicle || {};
   
   console.log(`[StudioConvo] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo] 👨‍💼 Agent summary (internal only, NEVER sent to customer): "${agentSummary.substring(0, 80)}..."`);
+  console.log(`[StudioConvo] 🤝 Creating handoff conversation for agent dashboard`);
   
   // Create handoff conversation for agent dashboard
-  // IMPORTANT: agentSummary is stored internally for agents, NOT sent via WhatsApp
+  // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
   try {
     await createHandoffConversation(user, partDescription, agentSummary);
     console.log(`[StudioConvo] ✅ Handoff conversation created for agent dashboard`);
@@ -544,17 +528,17 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
     session.mode = 'HUMAN';
     await session.save();
     
-    console.log(`[StudioConvo] PartRequest created with agentSummary, session marked for handoff`);
+    console.log(`[StudioConvo] PartRequest created, session marked for handoff`);
   } catch (error) {
     console.error(`[StudioConvo] Error creating PartRequest:`, error);
     // Don't fail the whole flow, just log
   }
   
-  // Return: customerReply goes to WhatsApp user, agentSummary only for internal/agents
+  // Return: customerReply goes to WhatsApp user, no formatted summary (frontend builds panel)
   return {
     reply: customerReply,
     handoff: true,
-    handoff_message: agentSummary
+    handoff_message: null
   };
 }
 
