@@ -1,12 +1,11 @@
 import config from '../config/env.js';
 import { sendInternalEmail } from './email.service.js';
-import { sendTextMessage } from './whatsapp.service.js';
 
 /**
  * Notification Service
  * 
  * Handles internal notifications when new part requests are created.
- * Supports multiple channels: email, WhatsApp.
+ * Currently supports: email notifications only.
  */
 
 /**
@@ -95,59 +94,21 @@ async function sendEmailNotification(partRequest, user, session) {
 }
 
 /**
- * Sends a WhatsApp notification for a new part request.
+ * WhatsApp notifications are disabled.
+ * This function is kept as a no-op for backward compatibility.
  * 
- * @param {object} partRequest - PartRequest document
- * @param {object} user - User document
- * @param {object} session - Session document
+ * @param {object} partRequest - PartRequest document (unused)
+ * @param {object} user - User document (unused)
+ * @param {object} session - Session document (unused)
  * @returns {Promise<void>}
  */
 async function sendWhatsAppNotification(partRequest, user, session) {
-  try {
-    const internalNumber = config.notifications.whatsappInternalNumber;
-
-    if (!internalNumber) {
-      console.warn('⚠️  [NotificationService] WhatsApp internal number not configured, skipping WhatsApp notification');
-      return;
-    }
-
-    // Build a shorter summary for WhatsApp
-    const vehicleName = [partRequest.vehicle.make, partRequest.vehicle.model]
-      .filter(Boolean)
-      .join(' ') || 'Unknown';
-
-    const summary = [
-      '🔔 *New Part Request*',
-      '',
-      `📱 User: ${user.phone}`,
-      `🚗 Vehicle: ${vehicleName} (${partRequest.vehicle.plate})`,
-      `🔧 Part: ${partRequest.partDescription.substring(0, 100)}${partRequest.partDescription.length > 100 ? '...' : ''}`,
-      `📊 Status: ${partRequest.status}`,
-      `🆔 Request ID: ${partRequest._id}`
-    ].join('\n');
-
-    // Use existing WhatsApp service to send a simple text message
-    // Note: we don't have a messageKey for this, so we pass the raw text
-    // This is internal communication, not user-facing
-    const result = await sendTextMessage(internalNumber, 'error', {}, 'he'); // Placeholder, we'll send raw text differently
-
-    // Since sendTextMessage expects a messageKey, let's call it differently
-    // We need to use the WhatsApp API directly or create a helper
-    // For simplicity, let's log this for now and note it needs refinement
-    console.log(`📲 [NotificationService] WhatsApp notification prepared for ${internalNumber}`);
-    console.log(`   Summary: ${summary.substring(0, 100)}...`);
-
-    // TODO: Implement direct WhatsApp text sending without i18n key
-    // For now, we log the notification
-
-  } catch (error) {
-    console.error(`❌ [NotificationService] Error sending WhatsApp notification:`, error.message);
-  }
+  console.log('ℹ️  [NotificationService] WhatsApp notifications are disabled.');
 }
 
 /**
- * Notifies the team about a new part request.
- * Uses channels configured in env (email, whatsapp).
+ * Notifies the team about a new part request via email.
+ * WhatsApp notifications are disabled.
  * 
  * @param {object} partRequest - PartRequest document
  * @param {object} user - User document
@@ -156,23 +117,10 @@ async function sendWhatsAppNotification(partRequest, user, session) {
  */
 export async function notifyNewPartRequest(partRequest, user, session) {
   try {
-    console.log(`📢 [NotificationService] Sending notifications for part request ${partRequest._id}`);
+    console.log(`📢 [NotificationService] Sending email notification for part request ${partRequest._id}`);
 
-    const channels = config.notifications.channels;
-
-    // Send email notification if configured
-    if (channels.includes('email')) {
-      await sendEmailNotification(partRequest, user, session);
-    }
-
-    // Send WhatsApp notification if configured
-    if (channels.includes('whatsapp')) {
-      await sendWhatsAppNotification(partRequest, user, session);
-    }
-
-    if (channels.length === 0) {
-      console.warn('⚠️  [NotificationService] No notification channels configured');
-    }
+    // Always send email notification (WhatsApp is disabled)
+    await sendEmailNotification(partRequest, user, session);
 
   } catch (error) {
     // Never throw errors from notification service
