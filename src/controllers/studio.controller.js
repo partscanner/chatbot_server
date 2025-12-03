@@ -202,48 +202,48 @@ export function buildStudioResponse({ handoff, reply, handoffMessage }) {
  * @returns {Promise<void>}
  */
 async function handleStudioBotWebhookCore(payload, res) {
-  const { from, body: messageBody, waId, conversationSid, flowSid, executionSid } = payload;
-  
-  // DEBUG: Log what we extracted from the body
+    const { from, body: messageBody, waId, conversationSid, flowSid, executionSid } = payload;
+    
+    // DEBUG: Log what we extracted from the body
   console.log(`[StudioWebhook] 📨 Extracted - From: "${from}", Body: "${messageBody ? messageBody.substring(0, 100) : '(empty)'}..."`);
-  
-  // Validate required fields
-  if (!from || !messageBody) {
-    console.error('[StudioWebhook] ❌ Missing required fields: From or Body');
-    console.error(`[StudioWebhook] ❌ from="${from}", messageBody="${messageBody}"`);
-    // Return 200 with safe fallback (don't break Studio flow)
-    return res.status(200).json(buildStudioResponse({
-      handoff: false,
-      reply: "I'm sorry, I didn't receive your message properly. Could you please try again?",
-      handoffMessage: null
-    }));
-  }
-  
-  // Normalize phone number: remove "whatsapp:" prefix and leading "+"
-  const normalizedPhone = from.replace('whatsapp:', '').replace('+', '').trim();
-  
-  console.log(`[StudioWebhook] 📨 User: ${normalizedPhone}`);
+    
+    // Validate required fields
+    if (!from || !messageBody) {
+      console.error('[StudioWebhook] ❌ Missing required fields: From or Body');
+      console.error(`[StudioWebhook] ❌ from="${from}", messageBody="${messageBody}"`);
+      // Return 200 with safe fallback (don't break Studio flow)
+      return res.status(200).json(buildStudioResponse({
+        handoff: false,
+        reply: "I'm sorry, I didn't receive your message properly. Could you please try again?",
+        handoffMessage: null
+      }));
+    }
+    
+    // Normalize phone number: remove "whatsapp:" prefix and leading "+"
+    const normalizedPhone = from.replace('whatsapp:', '').replace('+', '').trim();
+    
+    console.log(`[StudioWebhook] 📨 User: ${normalizedPhone}`);
   console.log(`[StudioWebhook] 💬 Message text (${messageBody.length} chars): "${messageBody.substring(0, 100)}${messageBody.length > 100 ? '...' : ''}"`);
-  console.log(`[StudioWebhook] 🔀 Flow SID: ${flowSid || 'N/A'}`);
-  console.log(`[StudioWebhook] 📍 Execution SID: ${executionSid || 'N/A'}`);
-  console.log(`[StudioWebhook] 💬 Conversation SID: ${conversationSid || 'N/A'}`);
-  
-  // Process message through state machine
-  const response = await handleStudioMessage(normalizedPhone, messageBody);
-  
-  console.log(`[StudioWebhook] ✅ Bot processing complete`);
-  console.log(`[StudioWebhook]    Handoff: ${response.handoff ? 'YES' : 'NO'}`);
-  console.log(`[StudioWebhook]    Reply: "${response.reply.substring(0, 100)}${response.reply.length > 100 ? '...' : ''}"`);
-  if (response.handoff_message) {
-    console.log(`[StudioWebhook]    Handoff message: "${response.handoff_message.substring(0, 100)}..."`);
-  }
-  
-  // Return JSON response in Studio-expected format
-  return res.status(200).json(buildStudioResponse({
-    handoff: response.handoff,
-    reply: response.reply,
-    handoffMessage: response.handoff_message
-  }));
+    console.log(`[StudioWebhook] 🔀 Flow SID: ${flowSid || 'N/A'}`);
+    console.log(`[StudioWebhook] 📍 Execution SID: ${executionSid || 'N/A'}`);
+    console.log(`[StudioWebhook] 💬 Conversation SID: ${conversationSid || 'N/A'}`);
+    
+    // Process message through state machine
+    const response = await handleStudioMessage(normalizedPhone, messageBody);
+    
+    console.log(`[StudioWebhook] ✅ Bot processing complete`);
+    console.log(`[StudioWebhook]    Handoff: ${response.handoff ? 'YES' : 'NO'}`);
+    console.log(`[StudioWebhook]    Reply: "${response.reply.substring(0, 100)}${response.reply.length > 100 ? '...' : ''}"`);
+    if (response.handoff_message) {
+      console.log(`[StudioWebhook]    Handoff message: "${response.handoff_message.substring(0, 100)}..."`);
+    }
+    
+    // Return JSON response in Studio-expected format
+    return res.status(200).json(buildStudioResponse({
+      handoff: response.handoff,
+      reply: response.reply,
+      handoffMessage: response.handoff_message
+    }));
 }
 
 /**
