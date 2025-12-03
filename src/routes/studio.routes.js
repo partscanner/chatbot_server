@@ -7,14 +7,39 @@
  * the bot sending WhatsApp messages directly (Studio handles that).
  * 
  * Phase 1.2: Added authentication (shared secret) and rate limiting.
+ * 
+ * Phase 1.3: CRITICAL FIX - Custom body parser for /bot-webhook
+ * 
+ * Twilio Studio sometimes sends JSON payloads where the "body" field contains
+ * raw newline characters (not escaped as \n). This is invalid JSON and causes
+ * express.json() to throw: "SyntaxError: Bad control character in string literal"
+ * 
+ * Example of problematic payload from production:
+ * {
+ *   "from": "whatsapp:+972545908505",
+ *   "body": "9693967
+ *   מכסה (פקק) למיכל דלק"
+ * }
+ * 
+ * Solution: Use express.text() for this route and parse JSON manually with
+ * a fallback that escapes raw newlines before parsing.
  */
 
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { handleStudioBotWebhook } from '../controllers/studio.controller.js';
+import { handleStudioBotWebhookSafe } from '../controllers/studio.controller.js';
 import { studioAuth } from '../middleware/studioAuth.js';
 
 const router = express.Router();
+
+/**
+ * Custom text body parser for Studio webhook
+ * 
+ * We use express.text() instead of express.json() because Twilio sometimes
+ * sends malformed JSON that crashes the standard JSON parser.
+ * The controller will handle parsing manually.
+ */
+const studioTextParser = express.text({ type: '*/*', limit: '1mb' });
 
 /**
  * Rate limiter for Studio webhook endpoint
@@ -54,6 +79,10 @@ const studioLimiter = rateLimit({
  * - Shared-secret authentication via X-Studio-Secret header
  * - Rate limiting: 60 requests/minute per IP
  * 
+ * Body Parsing (Phase 1.3):
+ * - Uses custom text parser to handle malformed JSON from Twilio
+ * - Controller parses JSON manually with fallback for raw newlines
+ * 
  * Request headers:
  * - X-Studio-Secret: <secret> (required if STUDIO_WEBHOOK_SECRET is set)
  * 
@@ -79,10 +108,10 @@ const studioLimiter = rateLimit({
  * Error responses:
  * - 403: Invalid/missing X-Studio-Secret
  * - 429: Rate limit exceeded
- * - 400: Missing required fields
+ * - 400: Bad payload (malformed JSON that can't be recovered)
  * - 500: Internal server error
  */
-router.post('/bot-webhook', studioLimiter, studioAuth, handleStudioBotWebhook);
+router.post('/bot-webhook', studioTextParser, studioLimiter, studioAuth, handleStudioBotWebhookSafe);
 
 export default router;
 
