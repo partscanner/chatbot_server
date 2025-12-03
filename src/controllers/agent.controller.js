@@ -27,14 +27,20 @@ async function getPopulatedConversation(conversationId) {
 
 /**
  * List conversations
- * GET /agent/conversations?status=open&page=1&pageSize=20&agentId=<id>&mine=true
+ * GET /agent/conversations?status=open&page=1&pageSize=20&agentId=<id>&mine=true&workflowStatus=new
  * 
  * Query Parameters:
  * @param {string} [status='open'] - Filter by status: 'open' or 'closed'
+ * @param {string} [workflowStatus] - Filter by workflow status: 'new' | 'in_progress' | 'no_answer' | 'won' | 'lost'
  * @param {number} [page=1] - Page number for pagination (1-indexed)
  * @param {number} [pageSize=20] - Items per page (max: 100)
  * @param {string} [agentId] - Filter by assigned agent ObjectId
  * @param {string} [mine] - If 'true', filter by current authenticated agent
+ * 
+ * Workflow Status Filter Logic:
+ * - If workflowStatus is 'new', 'in_progress', or 'no_answer': forces status='open'
+ * - If workflowStatus is 'won' or 'lost': ignores status param, filters only by workflowStatus
+ * - If workflowStatus is not provided: uses status param as before
  * 
  * Response Schema (HTTP 200):
  * @returns {Object} Paginated conversation list
@@ -50,6 +56,7 @@ async function getPopulatedConversation(conversationId) {
  * @property {string} userId - User ObjectId (populated with phone, language)
  * @property {string} userPhone - Customer's phone number (e.g., "972557700847")
  * @property {string} status - 'open' or 'closed'
+ * @property {string} workflowStatus - 'new' | 'in_progress' | 'no_answer' | 'won' | 'lost'
  * @property {string} lastMessageAt - ISO date string of last message
  * @property {string} lastMessagePreview - Preview text of last message (max 100 chars)
  * @property {number} unreadCount - Number of unread messages from customer
@@ -69,6 +76,7 @@ async function getPopulatedConversation(conversationId) {
  *       "userId": { "_id": "123...", "phone": "972557700847", "language": "he" },
  *       "userPhone": "972557700847",
  *       "status": "open",
+ *       "workflowStatus": "in_progress",
  *       "lastMessageAt": "2024-11-25T10:30:00.000Z",
  *       "lastMessagePreview": "I need a front bumper for my Toyota",
  *       "unreadCount": 2,
@@ -103,22 +111,49 @@ async function getPopulatedConversation(conversationId) {
 export async function listConversations(req, res) {
   try {
     const status = req.query.status || 'open';
+    const { workflowStatus } = req.query;
     const page = parseInt(req.query.page || '1', 10);
     const pageSize = Math.min(parseInt(req.query.pageSize || '20', 10), 100);
     const { agentId, mine } = req.query;
     
-    console.log(`[AgentAPI] Listing conversations - status: ${status}, page: ${page}, pageSize: ${pageSize}, agentId: ${agentId || 'none'}, mine: ${mine || 'false'}`);
+    console.log(`[AgentAPI] Listing conversations - status: ${status}, workflowStatus: ${workflowStatus || 'any'}, page: ${page}, pageSize: ${pageSize}, agentId: ${agentId || 'none'}, mine: ${mine || 'false'}`);
 
-    // Validate status
-    if (!['open', 'closed'].includes(status)) {
+    // Validate workflowStatus if provided
+    const validWorkflowStatuses = ['new', 'in_progress', 'no_answer', 'won', 'lost'];
+    if (workflowStatus && !validWorkflowStatuses.includes(workflowStatus)) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid status. Must be "open" or "closed"'
+        error: `Invalid workflowStatus. Must be one of: ${validWorkflowStatuses.join(', ')}`
       });
     }
 
-    // Build query
-    const query = { status };
+    // Build query based on workflowStatus
+    const query = {};
+    
+    if (workflowStatus) {
+      // workflowStatus filter takes precedence
+      if (['new', 'in_progress', 'no_answer'].includes(workflowStatus)) {
+        // These are open conversation workflow statuses
+        query.status = 'open';
+        query.workflowStatus = workflowStatus;
+        console.log(`[AgentAPI] Filtering by workflowStatus=${workflowStatus} (forced status=open)`);
+      } else if (['won', 'lost'].includes(workflowStatus)) {
+        // For won/lost, ignore status and filter only by workflowStatus
+        // These conversations are typically closed but we want to show them regardless
+        query.workflowStatus = workflowStatus;
+        console.log(`[AgentAPI] Filtering by workflowStatus=${workflowStatus} (ignoring status param)`);
+      }
+    } else {
+      // No workflowStatus filter - use traditional status filtering
+      // Validate status
+      if (!['open', 'closed'].includes(status)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid status. Must be "open" or "closed"'
+        });
+      }
+      query.status = status;
+    }
     
     // Filter by assigned agent
     if (agentId) {
@@ -346,15 +381,26 @@ export async function sendReply(req, res) {
       agentId: agent._id
     });
 
+    const now = new Date();
+
     // Update conversation after agent reply
-    conversation.lastMessageAt = new Date();
+    conversation.lastMessageAt = now;
+    conversation.lastOutboundAt = now; // Track when agent last replied
     conversation.lastMessagePreview = text.trim().substring(0, 100);
     conversation.lastMessageDirection = 'outbound'; // Last message is from agent
     conversation.unreadCount = 0; // Reset unread - agent has responded to all messages
+    
+    // If this is the first agent reply, transition from 'new' to 'in_progress'
+    if (conversation.workflowStatus === 'new') {
+      conversation.workflowStatus = 'in_progress';
+      conversation.firstAgentReplyAt = now;
+      console.log(`[AgentAPI] 📊 First agent reply - workflowStatus: 'new' → 'in_progress'`);
+    }
+    
     await conversation.save();
 
     console.log(`[AgentAPI] ✅ Reply sent successfully`);
-    console.log(`[AgentAPI] 📊 Updated conversation: lastMessageDirection='outbound', unreadCount=0 (reset)`);
+    console.log(`[AgentAPI] 📊 Updated conversation: lastMessageDirection='outbound', unreadCount=0, workflowStatus=${conversation.workflowStatus}`);
 
     // Emit Socket.IO events (will be handled by socket service)
     const io = req.app.get('io');
@@ -629,6 +675,112 @@ export async function assignConversation(req, res) {
   }
 }
 
+/**
+ * Update conversation workflow status
+ * PATCH /agent/conversations/:id/workflow-status
+ * 
+ * Body: { workflowStatus: 'in_progress' | 'won' | 'lost' }
+ * 
+ * - 'in_progress': Only changes workflowStatus (e.g., from 'no_answer' back to active)
+ * - 'won' or 'lost': Also closes the conversation and resets user to bot mode
+ * 
+ * Response:
+ * {
+ *   "success": true,
+ *   "conversation": { ... populated conversation object ... }
+ * }
+ */
+export async function updateWorkflowStatus(req, res) {
+  try {
+    const conversationId = req.params.id;
+    const { workflowStatus } = req.body;
+    const agent = req.agent;
+    
+    console.log(`[AgentAPI] Agent ${agent.email} updating workflow status for conversation: ${conversationId}`);
+    console.log(`[AgentAPI] Requested workflowStatus: ${workflowStatus}`);
+
+    // Validate workflowStatus value
+    const allowedStatuses = ['in_progress', 'won', 'lost'];
+    if (!allowedStatuses.includes(workflowStatus)) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid workflowStatus. Must be one of: ${allowedStatuses.join(', ')}`
+      });
+    }
+
+    // Validate conversationId
+    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid conversation ID'
+      });
+    }
+
+    // Find conversation with user populated
+    const conversation = await Conversation.findById(conversationId)
+      .populate('userId');
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        error: 'Conversation not found'
+      });
+    }
+
+    const previousWorkflowStatus = conversation.workflowStatus;
+    conversation.workflowStatus = workflowStatus;
+
+    // If 'won' or 'lost', also close the conversation
+    if (workflowStatus === 'won' || workflowStatus === 'lost') {
+      console.log(`[AgentAPI] Closing conversation due to workflowStatus: ${workflowStatus}`);
+      
+      conversation.status = 'closed';
+      conversation.unreadCount = 0;
+      
+      // Reset user to bot mode (same as closeConversation)
+      const user = conversation.userId;
+      if (user) {
+        user.mode = 'bot';
+        user.state = 'idle';
+        user.partDescription = null;
+        await user.save();
+        console.log(`[AgentAPI] ✅ User reset to bot mode: userId=${user._id}, phone=${user.phone}`);
+      }
+    }
+
+    await conversation.save();
+
+    console.log(`[AgentAPI] ✅ Workflow status updated: ${previousWorkflowStatus} → ${workflowStatus}`);
+    if (workflowStatus === 'won' || workflowStatus === 'lost') {
+      console.log(`[AgentAPI] 📊 Conversation also closed (status: ${conversation.status})`);
+    }
+
+    // Get populated conversation for response
+    const populatedConversation = await getPopulatedConversation(conversationId);
+
+    // Emit Socket.IO event
+    const io = req.app.get('io');
+    if (io) {
+      io.to('agents').emit('conversation:updated', {
+        conversation: populatedConversation
+      });
+      console.log(`[AgentAPI] Emitted conversation:updated socket event`);
+    }
+
+    return res.status(200).json({
+      success: true,
+      conversation: populatedConversation
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error updating workflow status:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to update workflow status'
+    });
+  }
+}
+
 export default {
   listConversations,
   getConversation,
@@ -636,6 +788,7 @@ export default {
   sendReply,
   closeConversation,
   listAgents,
-  assignConversation
+  assignConversation,
+  updateWorkflowStatus
 };
 

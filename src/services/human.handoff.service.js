@@ -34,13 +34,17 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       status: 'open'
     });
 
+    const now = new Date();
+
     if (!conversation) {
       // Create new conversation
       conversation = await Conversation.create({
         userId: user._id,
         userPhone: user.phone,
         status: 'open',
-        lastMessageAt: new Date(),
+        workflowStatus: 'new', // New handoff starts as 'new'
+        lastMessageAt: now,
+        lastInboundAt: now, // Track when customer last messaged
         lastMessagePreview: messageBody.substring(0, 100),
         lastMessageDirection: 'inbound', // First message is from customer
         unreadCount: 1, // One unread message from customer
@@ -50,7 +54,7 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       });
 
       console.log(`[HumanHandoff] ✅ New conversation created: ${conversation._id}`);
-      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=1`);
+      console.log(`[HumanHandoff] 📊 Set workflowStatus='new', lastMessageDirection='inbound', unreadCount=1`);
 
       // Emit Socket.IO event for new conversation
       emitConversationNew(await Conversation.findById(conversation._id)
@@ -59,10 +63,17 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
         .lean());
     } else {
       // Update existing conversation with inbound message
-      conversation.lastMessageAt = new Date();
+      conversation.lastMessageAt = now;
+      conversation.lastInboundAt = now; // Track when customer last messaged
       conversation.lastMessagePreview = messageBody.substring(0, 100);
       conversation.lastMessageDirection = 'inbound'; // Message is from customer
       conversation.unreadCount += 1; // Increment unread count for agent
+      
+      // If conversation was marked as 'no_answer', customer came back - move to 'in_progress'
+      if (conversation.workflowStatus === 'no_answer') {
+        conversation.workflowStatus = 'in_progress';
+        console.log(`[HumanHandoff] 📊 Customer returned after no-answer, setting workflowStatus='in_progress'`);
+      }
       
       // Update context if available
       if (user.lastPlate) conversation.plate = user.lastPlate;
@@ -71,7 +82,7 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       await conversation.save();
 
       console.log(`[HumanHandoff] Updated existing conversation: ${conversation._id}`);
-      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}`);
+      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}, workflowStatus=${conversation.workflowStatus}`);
 
       // Emit Socket.IO event for updated conversation
       emitConversationUpdated(await Conversation.findById(conversation._id)
@@ -120,6 +131,8 @@ export async function handleHumanModeMessage(user, messageBody) {
     console.log(`[HumanHandoff] 💬 Incoming message text: "${messageBody}"`);
     console.log(`[HumanHandoff] 💬 Message length: ${messageBody ? messageBody.length : 0} characters`);
 
+    const now = new Date();
+
     // Find or create open conversation
     let conversation = await Conversation.findOne({
       userId: user._id,
@@ -133,7 +146,9 @@ export async function handleHumanModeMessage(user, messageBody) {
         userId: user._id,
         userPhone: user.phone,
         status: 'open',
-        lastMessageAt: new Date(),
+        workflowStatus: 'new', // New conversation starts as 'new'
+        lastMessageAt: now,
+        lastInboundAt: now, // Track when customer last messaged
         lastMessagePreview: messageBody.substring(0, 100),
         lastMessageDirection: 'inbound', // Message from customer
         unreadCount: 1,
@@ -141,7 +156,7 @@ export async function handleHumanModeMessage(user, messageBody) {
         vehicle: user.lastVehicle
       });
 
-      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=1`);
+      console.log(`[HumanHandoff] 📊 Set workflowStatus='new', lastMessageDirection='inbound', unreadCount=1`);
 
       emitConversationNew(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
@@ -149,13 +164,21 @@ export async function handleHumanModeMessage(user, messageBody) {
         .lean());
     } else {
       // Update existing conversation with new inbound message
-      conversation.lastMessageAt = new Date();
+      conversation.lastMessageAt = now;
+      conversation.lastInboundAt = now; // Track when customer last messaged
       conversation.lastMessagePreview = messageBody.substring(0, 100);
       conversation.lastMessageDirection = 'inbound'; // Message is from customer
       conversation.unreadCount += 1; // Increment for each customer message
+      
+      // If conversation was marked as 'no_answer', customer came back - move to 'in_progress'
+      if (conversation.workflowStatus === 'no_answer') {
+        conversation.workflowStatus = 'in_progress';
+        console.log(`[HumanHandoff] 📊 Customer returned after no-answer, setting workflowStatus='in_progress'`);
+      }
+      
       await conversation.save();
 
-      console.log(`[HumanHandoff] 📊 Updated: lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}`);
+      console.log(`[HumanHandoff] 📊 Updated: lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}, workflowStatus=${conversation.workflowStatus}`);
 
       emitConversationUpdated(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')

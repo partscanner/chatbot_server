@@ -3,6 +3,7 @@ import app from './app.js';
 import config from './config/env.js';
 import { connectToMongoDB } from './db/mongo.js';
 import { initializeSocketIO } from './services/socket.service.js';
+import { startNoAnswerJob, stopNoAnswerJob } from './jobs/noAnswerJob.js';
 
 async function startServer() {
   console.log('🚀 Starting Chatbot Part Scanner Server...\n');
@@ -18,17 +19,24 @@ async function startServer() {
   // Make io available to routes via app.set
   app.set('io', io);
 
+  // Start background jobs
+  startNoAnswerJob();
+
   const server = httpServer.listen(config.port, () => {
     console.log('\n✅ Server started successfully!');
     console.log(`📡 Port: ${config.port}`);
     console.log(`🌍 Environment: ${config.nodeEnv}`);
     console.log(`🔗 Health check: http://localhost:${config.port}/health`);
     console.log(`🔌 Socket.IO ready for agent connections`);
+    console.log(`⏰ No-answer job running (every ${config.workflow.noAnswerCheckIntervalMinutes} min)`);
     console.log('\n🤖 Chatbot Part Scanner is ready!\n');
   });
 
   const gracefulShutdown = (signal) => {
     console.log(`\n⚠️  Received ${signal}, starting graceful shutdown...`);
+    
+    // Stop background jobs
+    stopNoAnswerJob();
     
     server.close(() => {
       console.log('🔌 HTTP server closed');

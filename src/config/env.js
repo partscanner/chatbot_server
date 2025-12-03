@@ -125,6 +125,14 @@ const config = {
   },
   studio: {
     webhookSecret: process.env.STUDIO_WEBHOOK_SECRET || null
+  },
+  
+  // Workflow settings
+  workflow: {
+    // Hours without customer response before marking conversation as 'no_answer'
+    noAnswerHours: parseInt(process.env.NO_ANSWER_HOURS || '24', 10),
+    // Interval in minutes for the no-answer check job
+    noAnswerCheckIntervalMinutes: parseInt(process.env.NO_ANSWER_CHECK_INTERVAL_MINUTES || '10', 10)
   }
 };
 

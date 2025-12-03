@@ -6,9 +6,16 @@ import mongoose from 'mongoose';
  * Represents a conversation between a customer and the agent dashboard.
  * Created when a user is handed off from bot to human agent.
  * 
- * Status:
+ * Status (technical):
  * - open: Currently active, agent can reply
  * - closed: Conversation ended, user returned to bot
+ * 
+ * Workflow Status (business stage):
+ * - new: Handoff just happened, no agent has replied yet
+ * - in_progress: Agent has replied at least once, active conversation
+ * - no_answer: Agent replied but customer hasn't responded within threshold
+ * - won: Conversation marked as successful outcome (auto-closes)
+ * - lost: Conversation marked as unsuccessful outcome (auto-closes)
  * 
  * Unread Count Logic:
  * - Increments when customer sends inbound message
@@ -19,6 +26,11 @@ import mongoose from 'mongoose';
  * - 'inbound': Last message was from customer
  * - 'outbound': Last message was from agent
  * - Used by frontend to determine if unread badge should show
+ * 
+ * Timestamp Fields:
+ * - firstAgentReplyAt: When the agent first replied (used to track response time)
+ * - lastInboundAt: Last message received from customer
+ * - lastOutboundAt: Last message sent by agent (used for no-answer detection)
  */
 
 const conversationSchema = new mongoose.Schema({
@@ -38,6 +50,28 @@ const conversationSchema = new mongoose.Schema({
     enum: ['open', 'closed'],
     default: 'open',
     index: true
+  },
+  // Workflow status represents the business stage of the conversation
+  workflowStatus: {
+    type: String,
+    enum: ['new', 'in_progress', 'no_answer', 'won', 'lost'],
+    default: 'new',
+    index: true
+  },
+  // Timestamp when the first agent reply was sent
+  firstAgentReplyAt: {
+    type: Date,
+    default: null
+  },
+  // Timestamp of the last customer (inbound) message
+  lastInboundAt: {
+    type: Date,
+    default: null
+  },
+  // Timestamp of the last agent (outbound) message
+  lastOutboundAt: {
+    type: Date,
+    default: null
   },
   lastMessageAt: {
     type: Date,
@@ -91,6 +125,11 @@ conversationSchema.index({ status: 1, lastMessageAt: -1 });
 conversationSchema.index({ userId: 1, status: 1 });
 conversationSchema.index({ assignedAgent: 1, status: 1 });
 conversationSchema.index({ assignedAgent: 1, lastMessageAt: -1 });
+// Indexes for workflow status queries
+conversationSchema.index({ status: 1, workflowStatus: 1 });
+conversationSchema.index({ workflowStatus: 1, lastMessageAt: -1 });
+// Index for no-answer job queries
+conversationSchema.index({ status: 1, workflowStatus: 1, lastOutboundAt: 1 });
 
 const Conversation = mongoose.model('Conversation', conversationSchema);
 

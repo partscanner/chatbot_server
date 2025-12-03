@@ -824,5 +824,206 @@ describe('Agent API', () => {
       assert.strictEqual(convo.assignedAgent.email, 'filter-test@partscanner.test');
     });
   });
+
+  describe('PATCH /agent/conversations/:id/workflow-status', () => {
+    beforeEach(async () => {
+      // Reset conversation to default state
+      await Conversation.findByIdAndUpdate(testConvo1._id, {
+        status: 'open',
+        workflowStatus: 'new'
+      });
+    });
+
+    it('should require authentication', async () => {
+      await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/workflow-status`)
+        .send({ workflowStatus: 'in_progress' })
+        .expect(401);
+    });
+
+    it('should accept in_progress as valid workflowStatus', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/workflow-status`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ workflowStatus: 'in_progress' })
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.strictEqual(response.body.conversation.workflowStatus, 'in_progress');
+      // Should remain open
+      assert.strictEqual(response.body.conversation.status, 'open');
+    });
+
+    it('should mark as won and close conversation', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/workflow-status`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ workflowStatus: 'won' })
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.strictEqual(response.body.conversation.workflowStatus, 'won');
+      assert.strictEqual(response.body.conversation.status, 'closed');
+
+      // Verify user is reset to bot mode
+      const user = await User.findById(testUser._id);
+      assert.strictEqual(user.mode, 'bot');
+      assert.strictEqual(user.state, 'idle');
+    });
+
+    it('should mark as lost and close conversation', async () => {
+      // Reset user to human mode first
+      await User.findByIdAndUpdate(testUser._id, { mode: 'human', state: 'idle' });
+
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/workflow-status`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ workflowStatus: 'lost' })
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.strictEqual(response.body.conversation.workflowStatus, 'lost');
+      assert.strictEqual(response.body.conversation.status, 'closed');
+
+      // Verify user is reset to bot mode
+      const user = await User.findById(testUser._id);
+      assert.strictEqual(user.mode, 'bot');
+    });
+
+    it('should reject invalid workflowStatus values', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/workflow-status`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ workflowStatus: 'invalid_status' })
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error.includes('Invalid workflowStatus'));
+    });
+
+    it('should reject new as manually settable status', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/workflow-status`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ workflowStatus: 'new' })
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+    });
+
+    it('should reject no_answer as manually settable status', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/workflow-status`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ workflowStatus: 'no_answer' })
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+    });
+
+    it('should return 404 for non-existent conversation', async () => {
+      const fakeConvoId = '507f1f77bcf86cd799439011';
+      await request(app)
+        .patch(`/agent/conversations/${fakeConvoId}/workflow-status`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ workflowStatus: 'won' })
+        .expect(404);
+    });
+  });
+
+  describe('GET /agent/conversations - workflowStatus filtering', () => {
+    beforeEach(async () => {
+      // Set up conversations with different workflow statuses
+      await Conversation.findByIdAndUpdate(testConvo1._id, {
+        status: 'open',
+        workflowStatus: 'new'
+      });
+      await Conversation.findByIdAndUpdate(testConvo2._id, {
+        status: 'open',
+        workflowStatus: 'in_progress'
+      });
+    });
+
+    it('should filter by workflowStatus=new', async () => {
+      const response = await request(app)
+        .get('/agent/conversations?workflowStatus=new')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      // All returned conversations should have workflowStatus=new
+      for (const convo of response.body.items) {
+        assert.strictEqual(convo.workflowStatus, 'new');
+      }
+    });
+
+    it('should filter by workflowStatus=in_progress', async () => {
+      const response = await request(app)
+        .get('/agent/conversations?workflowStatus=in_progress')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      for (const convo of response.body.items) {
+        assert.strictEqual(convo.workflowStatus, 'in_progress');
+      }
+    });
+
+    it('should force status=open for workflowStatus=new', async () => {
+      // Even if status=closed is passed, workflowStatus=new should force open
+      const response = await request(app)
+        .get('/agent/conversations?status=closed&workflowStatus=new')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      for (const convo of response.body.items) {
+        assert.strictEqual(convo.status, 'open');
+        assert.strictEqual(convo.workflowStatus, 'new');
+      }
+    });
+
+    it('should filter by workflowStatus=won regardless of status', async () => {
+      // Create a won conversation
+      await Conversation.findByIdAndUpdate(testConvo1._id, {
+        status: 'closed',
+        workflowStatus: 'won'
+      });
+
+      const response = await request(app)
+        .get('/agent/conversations?workflowStatus=won')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      for (const convo of response.body.items) {
+        assert.strictEqual(convo.workflowStatus, 'won');
+      }
+    });
+
+    it('should reject invalid workflowStatus query param', async () => {
+      const response = await request(app)
+        .get('/agent/conversations?workflowStatus=invalid')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+      assert.ok(response.body.error.includes('Invalid workflowStatus'));
+    });
+
+    it('should return conversations with workflowStatus field populated', async () => {
+      const response = await request(app)
+        .get('/agent/conversations')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      // All conversations should have workflowStatus defined
+      for (const convo of response.body.items) {
+        assert.ok(convo.workflowStatus !== undefined, 'workflowStatus should be defined');
+        assert.ok(['new', 'in_progress', 'no_answer', 'won', 'lost'].includes(convo.workflowStatus));
+      }
+    });
+  });
 });
 
