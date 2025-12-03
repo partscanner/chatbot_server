@@ -10,7 +10,8 @@
     "test": "node --test src/__tests__/**/*.test.js",
     "test:whatsapp": "node --test src/__tests__/whatsapp.*.test.js src/__tests__/webhookParser.test.js",
     "test:e2e:send": "node test-scripts/send-test-message.js",
-    "test:e2e:webhook": "node test-scripts/simulate-webhook.js"
+    "test:e2e:webhook": "node test-scripts/simulate-webhook.js",
+    "seed:agent": "node scripts/seed-agent.js"
   },
   "repository": {
     "type": "git",
