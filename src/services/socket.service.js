@@ -129,13 +129,32 @@ export function getSocketIO() {
 }
 
 /**
+ * Normalize conversation object to ensure workflowStatus is always present
+ * Defensive normalization for legacy conversations that may not have the field
+ * @param {object} conversation - Conversation object
+ * @returns {object} Normalized conversation with workflowStatus guaranteed
+ */
+function normalizeConversation(conversation) {
+  if (!conversation) return conversation;
+  
+  // Defensive: Ensure workflowStatus is always present (defaults to 'new' for legacy docs)
+  if (conversation.workflowStatus === null || conversation.workflowStatus === undefined) {
+    console.warn(`[AgentSocket] ⚠️  Conversation ${conversation._id} has undefined workflowStatus, defaulting to 'new'`);
+    return { ...conversation, workflowStatus: 'new' };
+  }
+  
+  return conversation;
+}
+
+/**
  * Emit conversation:new event to all agents
  * @param {object} conversation - Conversation object
  */
 export function emitConversationNew(conversation) {
   if (io) {
+    const normalized = normalizeConversation(conversation);
     console.log(`[AgentSocket] Emitting conversation:new for: ${conversation._id}`);
-    io.to('agents').emit('conversation:new', { conversation });
+    io.to('agents').emit('conversation:new', { conversation: normalized });
   }
 }
 
@@ -145,8 +164,9 @@ export function emitConversationNew(conversation) {
  */
 export function emitConversationUpdated(conversation) {
   if (io) {
+    const normalized = normalizeConversation(conversation);
     console.log(`[AgentSocket] Emitting conversation:updated for: ${conversation._id}`);
-    io.to('agents').emit('conversation:updated', { conversation });
+    io.to('agents').emit('conversation:updated', { conversation: normalized });
   }
 }
 

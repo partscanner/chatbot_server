@@ -14,15 +14,24 @@ import { sendAgentReply } from '../services/agent.messaging.service.js';
 /**
  * Helper function to get a conversation with all necessary populations
  * Used to ensure consistent response shape across all endpoints
+ * Also normalizes workflowStatus for legacy conversations
  * 
  * @param {string|ObjectId} conversationId 
- * @returns {Promise<Object>} Populated conversation object
+ * @returns {Promise<Object>} Populated conversation object with workflowStatus guaranteed
  */
 async function getPopulatedConversation(conversationId) {
-  return Conversation.findById(conversationId)
+  const conversation = await Conversation.findById(conversationId)
     .populate('userId', 'phone language')
     .populate('assignedAgent', '_id name email role')
     .lean();
+  
+  // Defensive: Normalize workflowStatus for legacy conversations
+  if (conversation && (conversation.workflowStatus === null || conversation.workflowStatus === undefined)) {
+    console.warn(`[AgentAPI] ⚠️  Conversation ${conversation._id} has undefined workflowStatus, defaulting to 'new'`);
+    conversation.workflowStatus = 'new';
+  }
+  
+  return conversation;
 }
 
 /**
@@ -189,8 +198,15 @@ export async function listConversations(req, res) {
 
     console.log(`[AgentAPI] Found ${items.length} conversations (total: ${total})`);
 
-    // Defensive: Fill in lastMessageDirection if undefined (for old conversations)
+    // Defensive: Normalize fields for legacy conversations that may be missing new fields
     for (const conversation of items) {
+      // Fill in workflowStatus if undefined (for old conversations created before this field)
+      if (conversation.workflowStatus === null || conversation.workflowStatus === undefined) {
+        console.warn(`[AgentAPI] ⚠️  Conversation ${conversation._id} has undefined workflowStatus, defaulting to 'new'`);
+        conversation.workflowStatus = 'new';
+      }
+      
+      // Fill in lastMessageDirection if undefined (for old conversations)
       if (conversation.lastMessageDirection === null || conversation.lastMessageDirection === undefined) {
         console.warn(`[AgentAPI] ⚠️  Conversation ${conversation._id} has undefined lastMessageDirection, deriving from messages`);
         
@@ -247,6 +263,12 @@ export async function getConversation(req, res) {
         success: false,
         error: 'Conversation not found'
       });
+    }
+
+    // Defensive: Normalize workflowStatus for legacy conversations
+    if (conversation.workflowStatus === null || conversation.workflowStatus === undefined) {
+      console.warn(`[AgentAPI] ⚠️  Conversation ${conversation._id} has undefined workflowStatus, defaulting to 'new'`);
+      conversation.workflowStatus = 'new';
     }
 
     console.log(`[AgentAPI] Found conversation for user: ${conversation.userPhone}`);

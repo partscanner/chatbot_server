@@ -1024,6 +1024,95 @@ describe('Agent API', () => {
         assert.ok(['new', 'in_progress', 'no_answer', 'won', 'lost'].includes(convo.workflowStatus));
       }
     });
+
+    it('should default workflowStatus to "new" for conversations created without it', async () => {
+      // Create a conversation without explicitly setting workflowStatus
+      const newConvo = await Conversation.create({
+        userId: testUser1._id,
+        userPhone: testPhone1,
+        status: 'open',
+        plate: '99999999'
+      });
+
+      // Verify the saved document has workflowStatus = 'new' from Mongoose default
+      const savedConvo = await Conversation.findById(newConvo._id);
+      assert.strictEqual(savedConvo.workflowStatus, 'new', 'Mongoose default should set workflowStatus to "new"');
+
+      // Clean up
+      await Conversation.deleteOne({ _id: newConvo._id });
+    });
+
+    it('should normalize legacy conversations with null workflowStatus in API response', async () => {
+      // Simulate a legacy conversation by directly setting workflowStatus to null in MongoDB
+      const legacyConvo = await Conversation.create({
+        userId: testUser1._id,
+        userPhone: testPhone1,
+        status: 'open',
+        plate: '88888888'
+      });
+      
+      // Manually set workflowStatus to null (simulating legacy data)
+      await Conversation.updateOne(
+        { _id: legacyConvo._id },
+        { $set: { workflowStatus: null } }
+      );
+
+      // Verify it's actually null in DB
+      const rawDoc = await Conversation.findById(legacyConvo._id).lean();
+      assert.strictEqual(rawDoc.workflowStatus, null, 'workflowStatus should be null in DB');
+
+      // Now fetch via API - should normalize to 'new'
+      const response = await request(app)
+        .get(`/agent/conversations/${legacyConvo._id}`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.strictEqual(
+        response.body.conversation.workflowStatus, 
+        'new', 
+        'API should normalize null workflowStatus to "new"'
+      );
+
+      // Clean up
+      await Conversation.deleteOne({ _id: legacyConvo._id });
+    });
+
+    it('should normalize legacy conversations with undefined workflowStatus in list API', async () => {
+      // Create a conversation and then unset workflowStatus (simulating legacy)
+      const legacyConvo = await Conversation.create({
+        userId: testUser1._id,
+        userPhone: testPhone1,
+        status: 'open',
+        plate: '77777777'
+      });
+
+      // Unset workflowStatus to simulate legacy data created before field existed
+      await Conversation.updateOne(
+        { _id: legacyConvo._id },
+        { $unset: { workflowStatus: '' } }
+      );
+
+      // Fetch list via API - should include normalized workflowStatus
+      const response = await request(app)
+        .get('/agent/conversations?status=open')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      
+      // Find our legacy conversation in the list
+      const found = response.body.items.find(c => c._id === legacyConvo._id.toString());
+      assert.ok(found, 'Legacy conversation should be in list');
+      assert.strictEqual(
+        found.workflowStatus, 
+        'new', 
+        'API should normalize undefined workflowStatus to "new"'
+      );
+
+      // Clean up
+      await Conversation.deleteOne({ _id: legacyConvo._id });
+    });
   });
 });
 
