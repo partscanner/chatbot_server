@@ -23,6 +23,22 @@ app.use((req, res, next) => {
 // The cors middleware automatically handles preflight OPTIONS requests
 app.use(corsMiddleware);
 
+// ============================================================================
+// CRITICAL: Studio routes MUST be mounted BEFORE global body parsers
+// ============================================================================
+// Twilio Studio sometimes sends malformed JSON (raw newlines in body field).
+// If express.json() runs first, it throws "SyntaxError: Bad control character"
+// and the request never reaches our safe handler.
+//
+// By mounting Studio routes here, BEFORE express.json(), requests to
+// /studio/bot-webhook bypass the global JSON parser entirely and use their
+// own express.text() parser defined in studio.routes.js.
+// ============================================================================
+app.use('/studio', studioRoutes);
+console.log('🎭 Twilio Studio integration enabled at /studio/* (before global JSON parser)');
+
+// Global body parsers for all OTHER routes
+// These run AFTER Studio routes, so /studio/* is not affected
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -42,11 +58,6 @@ app.use('/whatsapp', whatsappRoutes);
 // But our main webhook is at: POST /whatsapp/webhook
 // This alias redirects Twilio requests to the main webhook handler
 app.use('/webhooks/twilio/whatsapp', whatsappRoutes);
-
-// Studio integration routes (Phase 1.1)
-// Studio calls /studio/bot-webhook to execute bot logic via HTTP
-app.use('/studio', studioRoutes);
-console.log('🎭 Twilio Studio integration enabled at /studio/*');
 
 // Agent authentication routes
 app.use('/auth', authRoutes);

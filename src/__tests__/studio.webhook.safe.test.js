@@ -223,5 +223,61 @@ describe('Studio Webhook Safe Parsing', () => {
       );
     });
   });
+
+  describe('Middleware ordering - bypasses global JSON parser', () => {
+    /**
+     * CRITICAL INTEGRATION TEST
+     * 
+     * This test verifies that /studio/bot-webhook completely bypasses the global
+     * express.json() middleware. The middleware ordering in app.js must ensure
+     * that Studio routes are mounted BEFORE express.json().
+     * 
+     * If this test fails with status 500 and a body-parser error, it means
+     * the middleware ordering is wrong and needs to be fixed in app.js.
+     */
+    it('should not crash when Content-Type is application/json with malformed body (PRODUCTION BUG)', async () => {
+      // This is the EXACT payload format that caused production errors:
+      // body-parser would throw: "SyntaxError: Bad control character in string literal"
+      const rawPayload = '{\n"from": "whatsapp:+972557700847",\n"body": "1234567\nAlen"\n}';
+
+      const response = await studioWebhookRequest()
+        .set('Content-Type', 'application/json')  // This is what Twilio sends
+        .send(rawPayload)
+        .expect(200);
+
+      // Should return valid Studio response, NOT a body-parser error
+      assert.strictEqual(typeof response.body.handoff, 'boolean');
+      assert.ok(typeof response.body.reply === 'string');
+      
+      // Verify it's not an error response from body-parser
+      assert.ok(!response.body.type || response.body.type !== 'entity.parse.failed',
+        'Should not receive body-parser error');
+    });
+
+    it('should process message content correctly even with newlines', async () => {
+      // Simulate Twilio Studio sending a multi-line message
+      const rawPayload = '{\n"From": "whatsapp:+972557700847",\n"Body": "7654321\nמכסה למיכל דלק"\n}';
+
+      const response = await studioWebhookRequest()
+        .set('Content-Type', 'application/json')
+        .send(rawPayload)
+        .expect(200);
+
+      // The message should be processed (not rejected as invalid)
+      assert.strictEqual(typeof response.body.handoff, 'boolean');
+      assert.ok(typeof response.body.reply === 'string');
+      assert.ok(response.body.reply.length > 0, 'Should have a non-empty reply');
+    });
+
+    it('should handle other routes normally with JSON parsing', async () => {
+      // This test ensures that OTHER routes still use express.json() normally
+      // We test the /health endpoint which should work fine
+      const response = await request(app)
+        .get('/health')
+        .expect(200);
+
+      assert.strictEqual(response.body.status, 'healthy');
+    });
+  });
 });
 
