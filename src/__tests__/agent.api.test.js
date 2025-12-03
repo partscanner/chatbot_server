@@ -571,15 +571,15 @@ describe('Agent API', () => {
     it('should require authentication', async () => {
       await request(app)
         .patch(`/agent/conversations/${testConvo1._id}/assign`)
-        .send({ agentId: testAgent._id })
+        .send({ assignedAgentId: testAgent._id })
         .expect(401);
     });
 
-    it('should assign conversation to agent', async () => {
+    it('should assign conversation to agent using assignedAgentId', async () => {
       const response = await request(app)
         .patch(`/agent/conversations/${testConvo1._id}/assign`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ agentId: secondAgent._id.toString() })
+        .send({ assignedAgentId: secondAgent._id.toString() })
         .expect(200);
 
       assert.strictEqual(response.body.success, true);
@@ -592,7 +592,25 @@ describe('Agent API', () => {
       assert.strictEqual(response.body.conversation.assignedAgent.name, 'Second Agent');
     });
 
-    it('should unassign conversation when agentId is null', async () => {
+    it('should also accept agentId for backward compatibility', async () => {
+      // First clear any existing assignment
+      await Conversation.findByIdAndUpdate(testConvo1._id, { assignedAgent: null });
+
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ agentId: secondAgent._id.toString() })
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(response.body.conversation.assignedAgent);
+      assert.strictEqual(
+        response.body.conversation.assignedAgent._id.toString(),
+        secondAgent._id.toString()
+      );
+    });
+
+    it('should unassign conversation when assignedAgentId is null', async () => {
       // First assign
       await Conversation.findByIdAndUpdate(testConvo1._id, {
         assignedAgent: secondAgent._id
@@ -602,18 +620,70 @@ describe('Agent API', () => {
       const response = await request(app)
         .patch(`/agent/conversations/${testConvo1._id}/assign`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ agentId: null })
+        .send({ assignedAgentId: null })
         .expect(200);
 
       assert.strictEqual(response.body.success, true);
       assert.strictEqual(response.body.conversation.assignedAgent, null);
     });
 
-    it('should return 400 for invalid agentId', async () => {
+    it('should allow repeated assign/unassign cycles', async () => {
+      // Clear any initial assignment
+      await Conversation.findByIdAndUpdate(testConvo1._id, { assignedAgent: null });
+
+      // Cycle 1: Assign
+      let response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ assignedAgentId: secondAgent._id.toString() })
+        .expect(200);
+      assert.ok(response.body.conversation.assignedAgent);
+      assert.strictEqual(response.body.conversation.assignedAgent._id.toString(), secondAgent._id.toString());
+
+      // Cycle 1: Clear
+      response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ assignedAgentId: null })
+        .expect(200);
+      assert.strictEqual(response.body.conversation.assignedAgent, null);
+
+      // Cycle 2: Assign again
+      response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ assignedAgentId: secondAgent._id.toString() })
+        .expect(200);
+      assert.ok(response.body.conversation.assignedAgent);
+      assert.strictEqual(response.body.conversation.assignedAgent._id.toString(), secondAgent._id.toString());
+
+      // Cycle 2: Clear again
+      response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ assignedAgentId: null })
+        .expect(200);
+      assert.strictEqual(response.body.conversation.assignedAgent, null);
+
+      // Cycle 3: Assign one more time
+      response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ assignedAgentId: secondAgent._id.toString() })
+        .expect(200);
+      assert.ok(response.body.conversation.assignedAgent);
+      assert.strictEqual(response.body.conversation.assignedAgent._id.toString(), secondAgent._id.toString());
+
+      // Verify in database
+      const dbConvo = await Conversation.findById(testConvo1._id);
+      assert.strictEqual(dbConvo.assignedAgent.toString(), secondAgent._id.toString());
+    });
+
+    it('should return 400 for invalid assignedAgentId', async () => {
       const response = await request(app)
         .patch(`/agent/conversations/${testConvo1._id}/assign`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ agentId: 'invalid-id' })
+        .send({ assignedAgentId: 'invalid-id' })
         .expect(400);
 
       assert.strictEqual(response.body.success, false);
@@ -624,7 +694,7 @@ describe('Agent API', () => {
       const response = await request(app)
         .patch(`/agent/conversations/${testConvo1._id}/assign`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ agentId: fakeAgentId })
+        .send({ assignedAgentId: fakeAgentId })
         .expect(404);
 
       assert.strictEqual(response.body.success, false);
@@ -644,7 +714,7 @@ describe('Agent API', () => {
         const response = await request(app)
           .patch(`/agent/conversations/${testConvo1._id}/assign`)
           .set('Authorization', `Bearer ${authToken}`)
-          .send({ agentId: inactiveAgent._id.toString() })
+          .send({ assignedAgentId: inactiveAgent._id.toString() })
           .expect(400);
 
         assert.strictEqual(response.body.success, false);
@@ -659,7 +729,7 @@ describe('Agent API', () => {
       await request(app)
         .patch(`/agent/conversations/${fakeConvoId}/assign`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({ agentId: testAgent._id.toString() })
+        .send({ assignedAgentId: testAgent._id.toString() })
         .expect(404);
     });
   });

@@ -518,10 +518,10 @@ export async function listAgents(req, res) {
  * Assign or unassign a conversation to an agent
  * PATCH /agent/conversations/:id/assign
  * 
- * Body: { agentId: ObjectId | null }
+ * Body: { assignedAgentId: ObjectId | null }
  * 
- * - If agentId is a valid Agent _id, assigns the conversation to that agent
- * - If agentId is null or missing, clears the assignment (unassigns)
+ * - If assignedAgentId is a valid Agent _id, assigns the conversation to that agent
+ * - If assignedAgentId is null or missing, clears the assignment (unassigns)
  * 
  * Response:
  * {
@@ -532,10 +532,15 @@ export async function listAgents(req, res) {
 export async function assignConversation(req, res) {
   try {
     const conversationId = req.params.id;
-    const { agentId } = req.body;
+    // Accept both 'assignedAgentId' (frontend standard) and 'agentId' (backward compat)
+    const assignedAgentId = req.body.assignedAgentId !== undefined 
+      ? req.body.assignedAgentId 
+      : req.body.agentId;
     const currentAgent = req.agent;
     
-    console.log(`[AgentAPI] Agent ${currentAgent.email} assigning conversation ${conversationId} to agent: ${agentId || 'null (unassign)'}`);
+    console.log(`[AgentAPI] Agent ${currentAgent.email} assigning conversation ${conversationId}`);
+    console.log(`[AgentAPI] Request body:`, JSON.stringify(req.body));
+    console.log(`[AgentAPI] Resolved assignedAgentId: ${assignedAgentId === null ? 'null' : (assignedAgentId || 'undefined')}`);
 
     // Validate conversationId
     if (!mongoose.Types.ObjectId.isValid(conversationId)) {
@@ -554,22 +559,24 @@ export async function assignConversation(req, res) {
       });
     }
 
+    console.log(`[AgentAPI] Current assignedAgent: ${conversation.assignedAgent || 'null'}`);
+
     // Handle assignment
-    if (agentId === null || agentId === undefined || agentId === '') {
+    if (assignedAgentId === null || assignedAgentId === undefined || assignedAgentId === '') {
       // Unassign the conversation
       conversation.assignedAgent = null;
       console.log(`[AgentAPI] Unassigning conversation ${conversationId}`);
     } else {
-      // Validate agentId is a valid ObjectId
-      if (!mongoose.Types.ObjectId.isValid(agentId)) {
+      // Validate assignedAgentId is a valid ObjectId
+      if (!mongoose.Types.ObjectId.isValid(assignedAgentId)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid agentId. Must be a valid ObjectId or null'
+          error: 'Invalid assignedAgentId. Must be a valid ObjectId or null'
         });
       }
 
       // Verify the agent exists and is active
-      const targetAgent = await Agent.findById(agentId);
+      const targetAgent = await Agent.findById(assignedAgentId);
       if (!targetAgent) {
         return res.status(404).json({
           success: false,
@@ -585,11 +592,13 @@ export async function assignConversation(req, res) {
       }
 
       // Assign the conversation
-      conversation.assignedAgent = agentId;
+      conversation.assignedAgent = assignedAgentId;
       console.log(`[AgentAPI] Assigning conversation ${conversationId} to agent ${targetAgent.email}`);
     }
 
+    // Always save, even if the value didn't change
     await conversation.save();
+    console.log(`[AgentAPI] Conversation saved. New assignedAgent: ${conversation.assignedAgent || 'null'}`);
 
     // Get populated conversation for response
     const populatedConversation = await getPopulatedConversation(conversationId);
@@ -600,9 +609,11 @@ export async function assignConversation(req, res) {
       io.to('agents').emit('conversation:updated', {
         conversation: populatedConversation
       });
+      console.log(`[AgentAPI] Emitted conversation:updated socket event`);
     }
 
     console.log(`[AgentAPI] ✅ Conversation assignment updated successfully`);
+    console.log(`[AgentAPI] Response assignedAgent:`, populatedConversation.assignedAgent || 'null');
 
     return res.status(200).json({
       success: true,

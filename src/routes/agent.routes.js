@@ -63,9 +63,11 @@ router.patch('/conversations/:id/close', closeConversation);
 /**
  * PATCH /agent/conversations/:id/assign - Assign/unassign conversation to agent
  * 
- * Body: { agentId: ObjectId | null }
- * - If agentId is valid, assigns conversation to that agent
- * - If agentId is null/missing, unassigns (clears assignment)
+ * Body: { assignedAgentId: ObjectId | null }
+ * - If assignedAgentId is valid, assigns conversation to that agent
+ * - If assignedAgentId is null/missing, unassigns (clears assignment)
+ * 
+ * Also accepts { agentId } for backward compatibility.
  */
 router.patch('/conversations/:id/assign', assignConversation);
 
