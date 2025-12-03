@@ -55,6 +55,7 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       // Emit Socket.IO event for new conversation
       emitConversationNew(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
+        .populate('assignedAgent', '_id name email role')
         .lean());
     } else {
       // Update existing conversation with inbound message
@@ -75,6 +76,7 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       // Emit Socket.IO event for updated conversation
       emitConversationUpdated(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
+        .populate('assignedAgent', '_id name email role')
         .lean());
     }
 
@@ -143,6 +145,7 @@ export async function handleHumanModeMessage(user, messageBody) {
 
       emitConversationNew(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
+        .populate('assignedAgent', '_id name email role')
         .lean());
     } else {
       // Update existing conversation with new inbound message
@@ -156,6 +159,7 @@ export async function handleHumanModeMessage(user, messageBody) {
 
       emitConversationUpdated(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
+        .populate('assignedAgent', '_id name email role')
         .lean());
     }
 

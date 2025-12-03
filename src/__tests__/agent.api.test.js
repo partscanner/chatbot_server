@@ -497,5 +497,262 @@ describe('Agent API', () => {
       await Conversation.deleteMany({ userPhone: { $in: ['972557700862', '972557700863'] } });
     });
   });
+
+  describe('GET /agent/agents', () => {
+    it('should require authentication', async () => {
+      await request(app)
+        .get('/agent/agents')
+        .expect(401);
+    });
+
+    it('should list active agents', async () => {
+      const response = await request(app)
+        .get('/agent/agents')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(Array.isArray(response.body.items));
+      assert.ok(response.body.items.length >= 1);
+
+      // Verify structure
+      const agent = response.body.items.find(a => a.email === testEmail);
+      assert.ok(agent);
+      assert.ok(agent.id);
+      assert.ok(agent.name);
+      assert.ok(agent.email);
+      assert.strictEqual(agent.isActive, true);
+    });
+
+    it('should not include inactive agents', async () => {
+      // Create an inactive agent
+      const inactiveAgent = await Agent.create({
+        email: 'inactive-test@partscanner.test',
+        name: 'Inactive Agent',
+        passwordHash: 'test123',
+        role: 'agent',
+        isActive: false
+      });
+
+      try {
+        const response = await request(app)
+          .get('/agent/agents')
+          .set('Authorization', `Bearer ${authToken}`)
+          .expect(200);
+
+        const inactiveInList = response.body.items.find(
+          a => a.email === 'inactive-test@partscanner.test'
+        );
+        assert.strictEqual(inactiveInList, undefined);
+      } finally {
+        await Agent.deleteOne({ _id: inactiveAgent._id });
+      }
+    });
+  });
+
+  describe('PATCH /agent/conversations/:id/assign', () => {
+    let secondAgent;
+
+    before(async () => {
+      // Create a second agent for assignment tests
+      secondAgent = await Agent.create({
+        email: 'second-agent@partscanner.test',
+        name: 'Second Agent',
+        passwordHash: 'test123',
+        role: 'agent',
+        isActive: true
+      });
+    });
+
+    after(async () => {
+      await Agent.deleteOne({ _id: secondAgent._id });
+    });
+
+    it('should require authentication', async () => {
+      await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .send({ agentId: testAgent._id })
+        .expect(401);
+    });
+
+    it('should assign conversation to agent', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ agentId: secondAgent._id.toString() })
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.ok(response.body.conversation);
+      assert.ok(response.body.conversation.assignedAgent);
+      assert.strictEqual(
+        response.body.conversation.assignedAgent._id.toString(),
+        secondAgent._id.toString()
+      );
+      assert.strictEqual(response.body.conversation.assignedAgent.name, 'Second Agent');
+    });
+
+    it('should unassign conversation when agentId is null', async () => {
+      // First assign
+      await Conversation.findByIdAndUpdate(testConvo1._id, {
+        assignedAgent: secondAgent._id
+      });
+
+      // Then unassign
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ agentId: null })
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.strictEqual(response.body.conversation.assignedAgent, null);
+    });
+
+    it('should return 400 for invalid agentId', async () => {
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ agentId: 'invalid-id' })
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+    });
+
+    it('should return 404 for non-existent agent', async () => {
+      const fakeAgentId = '507f1f77bcf86cd799439011';
+      const response = await request(app)
+        .patch(`/agent/conversations/${testConvo1._id}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ agentId: fakeAgentId })
+        .expect(404);
+
+      assert.strictEqual(response.body.success, false);
+    });
+
+    it('should return 400 for inactive agent', async () => {
+      // Create inactive agent
+      const inactiveAgent = await Agent.create({
+        email: 'inactive-assign@partscanner.test',
+        name: 'Inactive',
+        passwordHash: 'test123',
+        role: 'agent',
+        isActive: false
+      });
+
+      try {
+        const response = await request(app)
+          .patch(`/agent/conversations/${testConvo1._id}/assign`)
+          .set('Authorization', `Bearer ${authToken}`)
+          .send({ agentId: inactiveAgent._id.toString() })
+          .expect(400);
+
+        assert.strictEqual(response.body.success, false);
+        assert.ok(response.body.error.includes('inactive'));
+      } finally {
+        await Agent.deleteOne({ _id: inactiveAgent._id });
+      }
+    });
+
+    it('should return 404 for non-existent conversation', async () => {
+      const fakeConvoId = '507f1f77bcf86cd799439011';
+      await request(app)
+        .patch(`/agent/conversations/${fakeConvoId}/assign`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ agentId: testAgent._id.toString() })
+        .expect(404);
+    });
+  });
+
+  describe('Filtering by agent', () => {
+    let assignedAgent;
+
+    before(async () => {
+      assignedAgent = await Agent.create({
+        email: 'filter-test@partscanner.test',
+        name: 'Filter Test Agent',
+        passwordHash: 'test123',
+        role: 'agent',
+        isActive: true
+      });
+    });
+
+    after(async () => {
+      await Agent.deleteOne({ _id: assignedAgent._id });
+    });
+
+    it('should filter conversations by agentId', async () => {
+      // Assign testConvo1 to assignedAgent
+      await Conversation.findByIdAndUpdate(testConvo1._id, {
+        assignedAgent: assignedAgent._id
+      });
+
+      const response = await request(app)
+        .get(`/agent/conversations?agentId=${assignedAgent._id}`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      assert.strictEqual(response.body.items.length, 1);
+      assert.strictEqual(
+        response.body.items[0]._id.toString(),
+        testConvo1._id.toString()
+      );
+    });
+
+    it('should filter by mine=true using authenticated agent', async () => {
+      // Assign testConvo2 to testAgent (the authenticated agent)
+      await Conversation.findByIdAndUpdate(testConvo2._id, {
+        assignedAgent: testAgent._id
+      });
+
+      const response = await request(app)
+        .get('/agent/conversations?mine=true')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      assert.strictEqual(response.body.success, true);
+      
+      // All returned conversations should be assigned to testAgent
+      for (const convo of response.body.items) {
+        if (convo.assignedAgent) {
+          assert.strictEqual(
+            convo.assignedAgent._id.toString(),
+            testAgent._id.toString()
+          );
+        }
+      }
+    });
+
+    it('should return 400 for invalid agentId format', async () => {
+      const response = await request(app)
+        .get('/agent/conversations?agentId=invalid-format')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(400);
+
+      assert.strictEqual(response.body.success, false);
+    });
+
+    it('should populate assignedAgent in conversation list', async () => {
+      // Assign agent
+      await Conversation.findByIdAndUpdate(testConvo1._id, {
+        assignedAgent: assignedAgent._id
+      });
+
+      const response = await request(app)
+        .get('/agent/conversations')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      const convo = response.body.items.find(
+        c => c._id.toString() === testConvo1._id.toString()
+      );
+      
+      assert.ok(convo);
+      assert.ok(convo.assignedAgent);
+      assert.strictEqual(convo.assignedAgent.name, 'Filter Test Agent');
+      assert.strictEqual(convo.assignedAgent.email, 'filter-test@partscanner.test');
+    });
+  });
 });
 

@@ -73,6 +73,14 @@ const conversationSchema = new mongoose.Schema({
   partDescription: {
     type: String,
     default: null
+  },
+  // Agent assignment - which agent is responsible for this conversation
+  // null means unassigned (any agent can pick it up)
+  assignedAgent: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Agent',
+    default: null,
+    index: true
   }
 }, { 
   timestamps: true 
@@ -81,6 +89,8 @@ const conversationSchema = new mongoose.Schema({
 // Compound index for efficient queries
 conversationSchema.index({ status: 1, lastMessageAt: -1 });
 conversationSchema.index({ userId: 1, status: 1 });
+conversationSchema.index({ assignedAgent: 1, status: 1 });
+conversationSchema.index({ assignedAgent: 1, lastMessageAt: -1 });
 
 const Conversation = mongoose.model('Conversation', conversationSchema);
 

@@ -4,19 +4,37 @@
  * Handles agent-facing API endpoints for managing conversations.
  */
 
+import mongoose from 'mongoose';
 import Conversation from '../models/Conversation.js';
 import ConversationMessage from '../models/ConversationMessage.js';
 import User from '../models/User.js';
+import Agent from '../models/Agent.js';
 import { sendAgentReply } from '../services/agent.messaging.service.js';
 
 /**
+ * Helper function to get a conversation with all necessary populations
+ * Used to ensure consistent response shape across all endpoints
+ * 
+ * @param {string|ObjectId} conversationId 
+ * @returns {Promise<Object>} Populated conversation object
+ */
+async function getPopulatedConversation(conversationId) {
+  return Conversation.findById(conversationId)
+    .populate('userId', 'phone language')
+    .populate('assignedAgent', '_id name email role')
+    .lean();
+}
+
+/**
  * List conversations
- * GET /agent/conversations?status=open&page=1&pageSize=20
+ * GET /agent/conversations?status=open&page=1&pageSize=20&agentId=<id>&mine=true
  * 
  * Query Parameters:
  * @param {string} [status='open'] - Filter by status: 'open' or 'closed'
  * @param {number} [page=1] - Page number for pagination (1-indexed)
  * @param {number} [pageSize=20] - Items per page (max: 100)
+ * @param {string} [agentId] - Filter by assigned agent ObjectId
+ * @param {string} [mine] - If 'true', filter by current authenticated agent
  * 
  * Response Schema (HTTP 200):
  * @returns {Object} Paginated conversation list
@@ -38,6 +56,7 @@ import { sendAgentReply } from '../services/agent.messaging.service.js';
  * @property {string|null} plate - License plate number (if available)
  * @property {Object|null} vehicle - Vehicle details object (make, model, year, color)
  * @property {string|null} partDescription - Part description from customer
+ * @property {Object|null} assignedAgent - Assigned agent (populated with _id, name, email, role)
  * @property {string} createdAt - ISO date string when conversation was created
  * @property {string} updatedAt - ISO date string when conversation was last updated
  * 
@@ -56,6 +75,7 @@ import { sendAgentReply } from '../services/agent.messaging.service.js';
  *       "plate": "1234567",
  *       "vehicle": { "make": "טויוטה", "model": "קורולה", "year": 2018, "color": "לבן" },
  *       "partDescription": "front bumper",
+ *       "assignedAgent": { "_id": "abc...", "name": "John", "email": "john@example.com", "role": "agent" },
  *       "createdAt": "2024-11-25T10:15:00.000Z",
  *       "updatedAt": "2024-11-25T10:30:00.000Z"
  *     }
@@ -85,8 +105,9 @@ export async function listConversations(req, res) {
     const status = req.query.status || 'open';
     const page = parseInt(req.query.page || '1', 10);
     const pageSize = Math.min(parseInt(req.query.pageSize || '20', 10), 100);
+    const { agentId, mine } = req.query;
     
-    console.log(`[AgentAPI] Listing conversations - status: ${status}, page: ${page}, pageSize: ${pageSize}`);
+    console.log(`[AgentAPI] Listing conversations - status: ${status}, page: ${page}, pageSize: ${pageSize}, agentId: ${agentId || 'none'}, mine: ${mine || 'false'}`);
 
     // Validate status
     if (!['open', 'closed'].includes(status)) {
@@ -99,16 +120,34 @@ export async function listConversations(req, res) {
     // Build query
     const query = { status };
     
+    // Filter by assigned agent
+    if (agentId) {
+      // Validate agentId is a valid ObjectId
+      if (!mongoose.Types.ObjectId.isValid(agentId)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid agentId. Must be a valid ObjectId'
+        });
+      }
+      query.assignedAgent = agentId;
+      console.log(`[AgentAPI] Filtering by agentId: ${agentId}`);
+    } else if (mine === 'true') {
+      // Filter by current authenticated agent
+      query.assignedAgent = req.agent._id;
+      console.log(`[AgentAPI] Filtering by mine (agent: ${req.agent._id})`);
+    }
+    
     // Calculate pagination
     const skip = (page - 1) * pageSize;
     
-    // Fetch conversations
+    // Fetch conversations with assignedAgent populated
     const [items, total] = await Promise.all([
       Conversation.find(query)
         .sort({ lastMessageAt: -1 })
         .skip(skip)
         .limit(pageSize)
         .populate('userId', 'phone language')
+        .populate('assignedAgent', '_id name email role')
         .lean(),
       Conversation.countDocuments(query)
     ]);
@@ -165,6 +204,7 @@ export async function getConversation(req, res) {
 
     const conversation = await Conversation.findById(conversationId)
       .populate('userId', 'phone language lastPlate lastVehicle')
+      .populate('assignedAgent', '_id name email role')
       .lean();
 
     if (!conversation) {
@@ -328,9 +368,7 @@ export async function sendReply(req, res) {
       });
 
       io.to('agents').emit('conversation:updated', {
-        conversation: await Conversation.findById(conversation._id)
-          .populate('userId', 'phone language')
-          .lean()
+        conversation: await getPopulatedConversation(conversation._id)
       });
     }
 
@@ -409,17 +447,13 @@ export async function closeConversation(req, res) {
     const io = req.app.get('io');
     if (io) {
       io.to('agents').emit('conversation:updated', {
-        conversation: await Conversation.findById(conversation._id)
-          .populate('userId', 'phone language')
-          .lean()
+        conversation: await getPopulatedConversation(conversation._id)
       });
     }
 
     return res.status(200).json({
       success: true,
-      conversation: await Conversation.findById(conversation._id)
-        .populate('userId', 'phone language')
-        .lean()
+      conversation: await getPopulatedConversation(conversation._id)
     });
 
   } catch (error) {
@@ -431,11 +465,166 @@ export async function closeConversation(req, res) {
   }
 }
 
+/**
+ * List all active agents
+ * GET /agent/agents
+ * 
+ * Returns all agents where isActive: true
+ * Used by frontend to populate agent assignment dropdown
+ * 
+ * Response:
+ * {
+ *   "success": true,
+ *   "items": [
+ *     { "id": "...", "name": "John Doe", "email": "john@example.com", "role": "agent", "isActive": true }
+ *   ]
+ * }
+ */
+export async function listAgents(req, res) {
+  try {
+    console.log('[AgentAPI] Listing active agents');
+
+    const agents = await Agent.find({ isActive: true })
+      .select('_id name email role isActive')
+      .sort({ name: 1 })
+      .lean();
+
+    // Map _id to id for consistent frontend response
+    const items = agents.map(agent => ({
+      id: agent._id,
+      name: agent.name,
+      email: agent.email,
+      role: agent.role,
+      isActive: agent.isActive
+    }));
+
+    console.log(`[AgentAPI] Found ${items.length} active agents`);
+
+    return res.status(200).json({
+      success: true,
+      items
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error listing agents:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to list agents'
+    });
+  }
+}
+
+/**
+ * Assign or unassign a conversation to an agent
+ * PATCH /agent/conversations/:id/assign
+ * 
+ * Body: { agentId: ObjectId | null }
+ * 
+ * - If agentId is a valid Agent _id, assigns the conversation to that agent
+ * - If agentId is null or missing, clears the assignment (unassigns)
+ * 
+ * Response:
+ * {
+ *   "success": true,
+ *   "conversation": { ... populated conversation object ... }
+ * }
+ */
+export async function assignConversation(req, res) {
+  try {
+    const conversationId = req.params.id;
+    const { agentId } = req.body;
+    const currentAgent = req.agent;
+    
+    console.log(`[AgentAPI] Agent ${currentAgent.email} assigning conversation ${conversationId} to agent: ${agentId || 'null (unassign)'}`);
+
+    // Validate conversationId
+    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid conversation ID'
+      });
+    }
+
+    // Find conversation
+    const conversation = await Conversation.findById(conversationId);
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        error: 'Conversation not found'
+      });
+    }
+
+    // Handle assignment
+    if (agentId === null || agentId === undefined || agentId === '') {
+      // Unassign the conversation
+      conversation.assignedAgent = null;
+      console.log(`[AgentAPI] Unassigning conversation ${conversationId}`);
+    } else {
+      // Validate agentId is a valid ObjectId
+      if (!mongoose.Types.ObjectId.isValid(agentId)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid agentId. Must be a valid ObjectId or null'
+        });
+      }
+
+      // Verify the agent exists and is active
+      const targetAgent = await Agent.findById(agentId);
+      if (!targetAgent) {
+        return res.status(404).json({
+          success: false,
+          error: 'Agent not found'
+        });
+      }
+
+      if (!targetAgent.isActive) {
+        return res.status(400).json({
+          success: false,
+          error: 'Cannot assign to inactive agent'
+        });
+      }
+
+      // Assign the conversation
+      conversation.assignedAgent = agentId;
+      console.log(`[AgentAPI] Assigning conversation ${conversationId} to agent ${targetAgent.email}`);
+    }
+
+    await conversation.save();
+
+    // Get populated conversation for response
+    const populatedConversation = await getPopulatedConversation(conversationId);
+
+    // Emit Socket.IO event
+    const io = req.app.get('io');
+    if (io) {
+      io.to('agents').emit('conversation:updated', {
+        conversation: populatedConversation
+      });
+    }
+
+    console.log(`[AgentAPI] ✅ Conversation assignment updated successfully`);
+
+    return res.status(200).json({
+      success: true,
+      conversation: populatedConversation
+    });
+
+  } catch (error) {
+    console.error('[AgentAPI] Error assigning conversation:', error);
+    return res.status(500).json({
+      success: false,
+      error: 'Failed to assign conversation'
+    });
+  }
+}
+
 export default {
   listConversations,
   getConversation,
   getMessages,
   sendReply,
-  closeConversation
+  closeConversation,
+  listAgents,
+  assignConversation
 };
 
