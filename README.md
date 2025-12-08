@@ -38,6 +38,61 @@ npm run dev
 - `npm run dev` - Run in development mode with file watching
 - `npm test` - Run tests (not yet implemented)
 
+## 📊 Reporting Quickstart
+
+Generate operational reports (KPIs + vehicle-part pairs) from the database.
+
+### Setup
+
+1. Set `MONGODB_URI` in your `.env` file:
+```bash
+MONGODB_URI=mongodb://localhost:27017/chatbot
+```
+
+2. Verify environment:
+```bash
+npm run report:env:check
+# Should print: [ENV] OK
+```
+
+### Generate Reports
+
+```bash
+# JSON output to stdout
+npm run report:json -- --from=2025-01-01 --to=2025-12-31
+
+# Excel report
+npm run report:excel -- --from=2025-01-01 --to=2025-12-31
+
+# Excel for all time
+npm run report:excel:now
+
+# Mock data (no database needed)
+npm run report:excel:mock
+```
+
+### Output Location
+
+Reports are saved to `./reports/`:
+```
+reports/whatsapp-report-YYYYMMDD-HHmm.xlsx
+```
+
+### Testing Email (Dry Run)
+
+```bash
+# Test mailer without sending
+MAILER_DRY=true npm run report:excel
+```
+
+### Full Documentation
+
+See [docs/REPORTING.md](docs/REPORTING.md) for complete documentation including:
+- CLI flags and options
+- Admin API endpoints
+- CI/CD integration
+- Troubleshooting
+
 ## 🏗️ Project Structure
 
 ```
