@@ -1,140 +1,92 @@
+/**
+ * Environment Configuration (JavaScript)
+ *
+ * Validates and exports environment variables.
+ * Fails fast with clear error messages if required variables are missing.
+ *
+ * Usage:
+ *   const { env } = require('./src/config/env.js');
+ *   console.log(env.MONGODB_URI);
+ */
+
+import { cleanEnv, str, port, bool } from 'envalid';
 import dotenv from 'dotenv';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+// Load .env file
+dotenv.config();
 
-dotenv.config({ path: join(__dirname, '../../.env') });
+/**
+ * Validated environment configuration
+ */
+export const env = cleanEnv(process.env, {
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Required
+  // ─────────────────────────────────────────────────────────────────────────────
+  MONGODB_URI: str({
+    desc: 'MongoDB connection string',
+    example: 'mongodb://localhost:27017/chatbot',
+  }),
 
-// Messaging provider selection (default to 'meta' for backward compatibility)
-const messagingProvider = process.env.MESSAGING_PROVIDER || 'meta';
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Optional - Reports
+  // ─────────────────────────────────────────────────────────────────────────────
+  REPORTS_DIR: str({
+    default: './reports',
+    desc: 'Directory for report output files',
+  }),
 
-// Common required variables (needed regardless of provider)
-const commonRequiredVars = [
-  'MONGODB_URI',
-  'GOV_API_BASE_URL',
-  'GOV_RESOURCE_ID'
-];
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Optional - Email delivery
+  // ─────────────────────────────────────────────────────────────────────────────
+  REPORT_EMAIL_TO: str({
+    default: '',
+    desc: 'Email recipient for reports',
+  }),
 
-// Meta WhatsApp Cloud API specific variables
-const metaRequiredVars = [
-  'WHATSAPP_ACCESS_TOKEN',
-  'WHATSAPP_PHONE_NUMBER_ID',
-  'META_VERIFY_TOKEN'
-];
+  SMTP_HOST: str({
+    default: '',
+    desc: 'SMTP server hostname',
+  }),
 
-// Twilio WhatsApp API specific variables
-const twilioRequiredVars = [
-  'TWILIO_ACCOUNT_SID',
-  'TWILIO_AUTH_TOKEN',
-  'TWILIO_WHATSAPP_NUMBER'
-];
+  SMTP_PORT: port({
+    default: 587,
+    desc: 'SMTP server port (1-65535)',
+  }),
 
-function validateEnv() {
-  // Validate MESSAGING_PROVIDER value
-  if (!['meta', 'twilio'].includes(messagingProvider)) {
-    console.error('❌ Invalid MESSAGING_PROVIDER value:', messagingProvider);
-    console.error('   Valid values are: "meta" or "twilio"');
-    console.error('\nPlease check your .env file and set MESSAGING_PROVIDER correctly.');
-    console.error('See .env.example for reference.\n');
-    process.exit(1);
-  }
+  SMTP_USER: str({
+    default: '',
+    desc: 'SMTP username',
+  }),
 
-  // Build list of required variables based on selected provider
-  let requiredEnvVars = [...commonRequiredVars];
-  
-  if (messagingProvider === 'meta') {
-    requiredEnvVars = [...requiredEnvVars, ...metaRequiredVars];
-  } else if (messagingProvider === 'twilio') {
-    requiredEnvVars = [...requiredEnvVars, ...twilioRequiredVars];
-  }
+  SMTP_PASS: str({
+    default: '',
+    desc: 'SMTP password',
+  }),
 
-  // Check for missing required variables
-  const missing = requiredEnvVars.filter(varName => !process.env[varName]);
-  
-  if (missing.length > 0) {
-    console.error(`❌ Missing required environment variables for provider "${messagingProvider}":`);
-    missing.forEach(varName => console.error(`   - ${varName}`));
-    console.error('\nPlease check your .env file and ensure all required variables are set.');
-    console.error('See .env.example for reference.\n');
-    process.exit(1);
-  }
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Optional - Mailer testing
+  // ─────────────────────────────────────────────────────────────────────────────
+  MAILER_DRY: bool({
+    default: false,
+    desc: 'When true, skip SMTP but log what would be sent',
+  }),
+});
 
-  console.log(`✅ Environment validated for messaging provider: ${messagingProvider}`);
+/**
+ * Check if email delivery is fully configured
+ */
+export function isEmailConfigured() {
+  return Boolean(
+    env.SMTP_HOST &&
+    env.SMTP_USER &&
+    env.SMTP_PASS &&
+    env.REPORT_EMAIL_TO
+  );
 }
 
-validateEnv();
-
-const config = {
-  port: parseInt(process.env.PORT || '3000', 10),
-  nodeEnv: process.env.NODE_ENV || 'development',
-  
-  // Messaging provider selection
-  messagingProvider,
-  
-  mongodb: {
-    uri: process.env.MONGODB_URI
-  },
-  
-  // Meta WhatsApp Cloud API configuration
-  whatsapp: {
-    accessToken: process.env.WHATSAPP_ACCESS_TOKEN,
-    phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID,
-    verifyToken: process.env.META_VERIFY_TOKEN
-  },
-  
-  // Twilio WhatsApp API configuration
-  twilio: {
-    accountSid: process.env.TWILIO_ACCOUNT_SID || null,
-    authToken: process.env.TWILIO_AUTH_TOKEN || null,
-    whatsappNumber: process.env.TWILIO_WHATSAPP_NUMBER || null
-  },
-  
-  govApi: {
-    baseUrl: process.env.GOV_API_BASE_URL,
-    resourceId: process.env.GOV_RESOURCE_ID,
-    resourceIdInactiveWithData: process.env.GOV_RESOURCE_ID_INACTIVE_WITH_DATA || null,
-    timeoutMs: parseInt(process.env.GOV_API_TIMEOUT_MS || '10000', 10),
-    retries: parseInt(process.env.GOV_API_RETRIES || '2', 10),
-    baseDelayMs: parseInt(process.env.GOV_API_BASE_DELAY_MS || '1000', 10),
-    enabled: process.env.GOV_API_ENABLED !== 'false'
-  },
-  smtp: {
-    host: process.env.SMTP_HOST || 'localhost',
-    port: parseInt(process.env.SMTP_PORT || '587', 10),
-    secure: process.env.SMTP_SECURE === 'true',
-    user: process.env.SMTP_USER || null,
-    pass: process.env.SMTP_PASS || null
-  },
-  notifications: {
-    channels: (process.env.NOTIFY_CHANNELS || 'email')
-      .split(',')
-      .map(c => c.trim())
-      .filter(Boolean),
-    emailTo: process.env.NOTIFY_EMAIL_TO || 'admin@partscanner.co.il',
-    emailFrom: process.env.NOTIFY_EMAIL_FROM || 'no-reply@partscanner.co.il',
-    whatsappInternalNumber: process.env.NOTIFY_WHATSAPP_INTERNAL_NUMBER || null
-  },
-  admin: {
-    apiToken: process.env.ADMIN_API_TOKEN || null
-  },
-  session: {
-    idleMinutes: parseInt(process.env.SESSION_IDLE_MINUTES || '60', 10),
-    maxAgeHours: parseInt(process.env.SESSION_MAX_AGE_HOURS || '24', 10)
-  },
-  studio: {
-    webhookSecret: process.env.STUDIO_WEBHOOK_SECRET || null
-  },
-  
-  // Workflow settings
-  workflow: {
-    // Hours without customer response before marking conversation as 'no_answer'
-    noAnswerHours: parseInt(process.env.NO_ANSWER_HOURS || '24', 10),
-    // Interval in minutes for the no-answer check job
-    noAnswerCheckIntervalMinutes: parseInt(process.env.NO_ANSWER_CHECK_INTERVAL_MINUTES || '10', 10)
-  }
-};
-
-export default config;
-
+/**
+ * Get reports directory path
+ */
+export function getReportsDir() {
+  return env.REPORTS_DIR;
+}
