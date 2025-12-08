@@ -14,6 +14,8 @@
     "seed:agent": "node scripts/seed-agent.js",
     "report:dev": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31 --dry",
     "report:json": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31",
+    "report:excel": "tsx scripts/generate-report.ts --format=xlsx --from=2025-01-01 --to=2025-12-31",
+    "report:excel:now": "tsx scripts/generate-report.ts --format=xlsx",
     "report": "tsx scripts/generate-report.ts"
   },
   "repository": {
