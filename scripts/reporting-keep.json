@@ -26,6 +26,7 @@
     "scripts/generate-report.ts",
     "scripts/smoke-report-api.js",
     "scripts/test-mailer.js",
+    "scripts/smoke-pairs-plate.js",
     "src/reports/models/index.ts",
     "src/reports/models/User.ts",
     "src/reports/models/Conversation.ts",
@@ -50,6 +51,7 @@
     "env.js": "Environment validation and configuration (JavaScript)",
     "errors.ts": "Typed error classes for reporting system",
     "errors.js": "JavaScript error classes for reporting system",
-    "test-mailer.js": "Mailer dry-run test script"
+    "test-mailer.js": "Mailer dry-run test script",
+    "smoke-pairs-plate.js": "Smoke test for vehicle-part pairs plate coalescing"
   }
 }
