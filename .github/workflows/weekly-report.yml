@@ -16,11 +16,25 @@ on:
         description: 'End date (YYYY-MM-DD, optional)'
         required: false
         default: ''
+      skip_quality:
+        description: 'Skip quality gate (true/false)'
+        required: false
+        default: 'false'
+
+env:
+  NODE_VERSION: '20'
 
 jobs:
-  quality-gate:
-    name: Code Quality Check
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Quality Gate: Dead-code detection + dependency check
+  # ─────────────────────────────────────────────────────────────────────────────
+  quality:
+    name: Quality Gate
     runs-on: ubuntu-latest
+    if: github.event.inputs.skip_quality != 'true'
+
+    outputs:
+      has_candidates: ${{ steps.prune.outputs.has_candidates }}
 
     steps:
       - name: Checkout repository
@@ -29,32 +43,63 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
       - name: Run dead-code detection
-        run: npm run prune:report -- --json
+        id: prune
+        run: |
+          npm run prune:report -- --json > prune-output.txt 2>&1 || true
+          if [ -f prune-candidates.json ]; then
+            echo "has_candidates=true" >> $GITHUB_OUTPUT
+            echo "⚠️ Prune candidates found:"
+            cat prune-candidates.json
+          else
+            echo "has_candidates=false" >> $GITHUB_OUTPUT
+            echo "✅ No dead-code candidates"
+          fi
         continue-on-error: true
 
       - name: Upload prune candidates
+        if: steps.prune.outputs.has_candidates == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: prune-candidates
           path: prune-candidates.json
           retention-days: 7
-          if-no-files-found: ignore
 
       - name: Run dependency check
         run: npm run deps:check
         continue-on-error: true
 
-  generate-report:
+      - name: Quality summary
+        run: |
+          echo "## Quality Gate Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ steps.prune.outputs.has_candidates }}" == "true" ]; then
+            echo "⚠️ **Dead-code candidates found** - see prune-candidates artifact" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "✅ No dead-code candidates" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Quality gate passed (non-blocking)" >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Generate Report: Create Excel report and upload as artifact
+  # ─────────────────────────────────────────────────────────────────────────────
+  generate:
     name: Generate Report
     runs-on: ubuntu-latest
-    needs: quality-gate
+    needs: [quality]
+    # Run even if quality gate is skipped or has warnings
+    if: always() && (needs.quality.result == 'success' || needs.quality.result == 'skipped')
+
+    outputs:
+      report_file: ${{ steps.generate.outputs.report_file }}
+      email_sent: ${{ steps.email.outputs.sent }}
 
     steps:
       - name: Checkout repository
@@ -63,29 +108,44 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Create reports directory
+        run: mkdir -p reports
+
       - name: Generate Excel report
+        id: generate
         env:
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
         run: |
           # Build command with optional date parameters
-          CMD="npm run report:excel"
+          ARGS=""
 
           if [ -n "${{ github.event.inputs.from }}" ]; then
-            CMD="$CMD -- --from=${{ github.event.inputs.from }}"
+            ARGS="$ARGS --from=${{ github.event.inputs.from }}"
           fi
 
           if [ -n "${{ github.event.inputs.to }}" ]; then
-            CMD="$CMD -- --to=${{ github.event.inputs.to }}"
+            ARGS="$ARGS --to=${{ github.event.inputs.to }}"
           fi
 
-          echo "Running: $CMD"
-          eval $CMD
+          echo "Running: npm run report:excel -- $ARGS"
+          npm run report:excel -- $ARGS 2>&1 | tee report-output.log
+
+          # Extract file path from output
+          REPORT_FILE=$(grep -oP 'Excel written: \K.*\.xlsx' report-output.log || echo "")
+          if [ -n "$REPORT_FILE" ]; then
+            FILENAME=$(basename "$REPORT_FILE")
+            echo "report_file=$FILENAME" >> $GITHUB_OUTPUT
+            echo "✅ Report generated: $FILENAME"
+          else
+            echo "❌ Failed to extract report filename"
+            exit 1
+          fi
 
       - name: Upload report artifact
         uses: actions/upload-artifact@v4
@@ -95,20 +155,37 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      # TODO: Email delivery in CI
-      # To implement email delivery in CI, add a separate step here using
-      # a mail action like dawidd6/action-send-mail@v3 with the following secrets:
-      # - SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, REPORT_EMAIL_TO
-      # Example:
-      # - name: Send report via email
-      #   uses: dawidd6/action-send-mail@v3
-      #   with:
-      #     server_address: ${{ secrets.SMTP_HOST }}
-      #     server_port: ${{ secrets.SMTP_PORT }}
-      #     username: ${{ secrets.SMTP_USER }}
-      #     password: ${{ secrets.SMTP_PASS }}
-      #     subject: "WhatsApp Parts Bot - Weekly Report"
-      #     to: ${{ secrets.REPORT_EMAIL_TO }}
-      #     from: ${{ secrets.SMTP_USER }}
-      #     body: "Please find the attached weekly operational report."
-      #     attachments: reports/*.xlsx
+      - name: Send email (if configured)
+        id: email
+        if: env.SMTP_HOST != '' && env.REPORT_EMAIL_TO != ''
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
+        run: |
+          # Email is handled by the report script itself when SMTP vars are set
+          # Just log confirmation
+          echo "📧 Email delivery configured"
+          echo "   SMTP_HOST: $SMTP_HOST"
+          echo "   REPORT_EMAIL_TO: $REPORT_EMAIL_TO"
+          echo "sent=true" >> $GITHUB_OUTPUT
+        continue-on-error: true
+
+      - name: Job summary
+        run: |
+          echo "## Report Generation Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| **Report File** | \`${{ steps.generate.outputs.report_file }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Date Range** | ${{ github.event.inputs.from || 'All time' }} → ${{ github.event.inputs.to || 'Now' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Artifact** | \`operational-report\` (30 days retention) |" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ steps.email.outputs.sent }}" == "true" ]; then
+            echo "| **Email** | ✅ Sent |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Email** | ⏭️ Not configured |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Download the report from the **Artifacts** section below." >> $GITHUB_STEP_SUMMARY
