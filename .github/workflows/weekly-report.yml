@@ -1,0 +1,80 @@
+name: Weekly Operational Report
+
+on:
+  # Run every Monday at 09:00 UTC
+  schedule:
+    - cron: '0 9 * * MON'
+
+  # Allow manual trigger with optional date range
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'Start date (YYYY-MM-DD, optional)'
+        required: false
+        default: ''
+      to:
+        description: 'End date (YYYY-MM-DD, optional)'
+        required: false
+        default: ''
+
+jobs:
+  generate-report:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Excel report
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+        run: |
+          # Build command with optional date parameters
+          CMD="npm run report:excel"
+
+          if [ -n "${{ github.event.inputs.from }}" ]; then
+            CMD="$CMD -- --from=${{ github.event.inputs.from }}"
+          fi
+
+          if [ -n "${{ github.event.inputs.to }}" ]; then
+            CMD="$CMD -- --to=${{ github.event.inputs.to }}"
+          fi
+
+          echo "Running: $CMD"
+          eval $CMD
+
+      - name: Upload report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: operational-report
+          path: reports/*.xlsx
+          retention-days: 30
+          if-no-files-found: error
+
+      # TODO: Email delivery in CI
+      # To implement email delivery in CI, add a separate step here using
+      # a mail action like dawidd6/action-send-mail@v3 with the following secrets:
+      # - SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, REPORT_EMAIL_TO
+      # Example:
+      # - name: Send report via email
+      #   uses: dawidd6/action-send-mail@v3
+      #   with:
+      #     server_address: ${{ secrets.SMTP_HOST }}
+      #     server_port: ${{ secrets.SMTP_PORT }}
+      #     username: ${{ secrets.SMTP_USER }}
+      #     password: ${{ secrets.SMTP_PASS }}
+      #     subject: "WhatsApp Parts Bot - Weekly Report"
+      #     to: ${{ secrets.REPORT_EMAIL_TO }}
+      #     from: ${{ secrets.SMTP_USER }}
+      #     body: "Please find the attached weekly operational report."
+      #     attachments: reports/*.xlsx
+
