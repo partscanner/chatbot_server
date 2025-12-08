@@ -39,3 +39,7 @@ tmp/
 temp/
 *.tmp
 
+# Reports output (not src/reports/)
+/reports/
+/reports/**/*.xlsx
+/reports/csv/**
