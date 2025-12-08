@@ -13,6 +13,7 @@
     "test:e2e:webhook": "node test-scripts/simulate-webhook.js",
     "seed:agent": "node scripts/seed-agent.js",
     "report:dev": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31 --dry",
+    "report:json": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31",
     "report": "tsx scripts/generate-report.ts"
   },
   "repository": {
