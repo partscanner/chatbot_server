@@ -20,6 +20,7 @@
     "src/utils/dates.ts",
     "src/db/conn.ts",
     "scripts/generate-report.ts",
+    "scripts/smoke-report-api.js",
     "src/reports/models/index.ts",
     "src/reports/models/User.ts",
     "src/reports/models/Conversation.ts",
@@ -38,6 +39,7 @@
     "runner.js": "JavaScript report runner that wires metrics → Excel/CSV/JSON output",
     "repository.js": "JavaScript version of repository aggregations",
     "paths.js": "JavaScript version of path helpers",
-    "mailer.js": "JavaScript version of email delivery"
+    "mailer.js": "JavaScript version of email delivery",
+    "smoke-report-api.js": "E2E smoke test for Admin API report generation"
   }
 }

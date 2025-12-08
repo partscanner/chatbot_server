@@ -24,7 +24,9 @@
     "deps:check": "depcheck --skip-missing true",
     "ci:quality": "npm run lint:unused && npm run deps:check",
     "prune:report": "tsx scripts/prune-report.ts",
-    "prune:report:apply": "tsx scripts/prune-report.ts --apply"
+    "prune:report:apply": "tsx scripts/prune-report.ts --apply",
+    "smoke:report:xlsx": "tsx scripts/generate-report.ts --format=xlsx --from=2025-01-01 --to=2025-12-31",
+    "smoke:report:api": "node scripts/smoke-report-api.js"
   },
   "repository": {
     "type": "git",
