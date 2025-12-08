@@ -1,6 +1,8 @@
 {
   "description": "Files that MUST NOT be deleted even if heuristically unused (dynamic imports or runtime references)",
   "keep": [
+    "src/config/env.ts",
+    "src/config/env.js",
     "src/reports/repository.ts",
     "src/reports/repository.js",
     "src/reports/excelReport.ts",
@@ -12,6 +14,8 @@
     "src/reports/runner.js",
     "src/reports/mailer.ts",
     "src/reports/mailer.js",
+    "src/reports/errors.ts",
+    "src/reports/errors.js",
     "src/reports/mockRepository.ts",
     "src/reports/csvExport.ts",
     "src/reports/csvExport.js",
@@ -21,6 +25,7 @@
     "src/db/conn.ts",
     "scripts/generate-report.ts",
     "scripts/smoke-report-api.js",
+    "scripts/test-mailer.js",
     "src/reports/models/index.ts",
     "src/reports/models/User.ts",
     "src/reports/models/Conversation.ts",
@@ -40,6 +45,11 @@
     "repository.js": "JavaScript version of repository aggregations",
     "paths.js": "JavaScript version of path helpers",
     "mailer.js": "JavaScript version of email delivery",
-    "smoke-report-api.js": "E2E smoke test for Admin API report generation"
+    "smoke-report-api.js": "E2E smoke test for Admin API report generation",
+    "env.ts": "Environment validation and configuration (TypeScript)",
+    "env.js": "Environment validation and configuration (JavaScript)",
+    "errors.ts": "Typed error classes for reporting system",
+    "errors.js": "JavaScript error classes for reporting system",
+    "test-mailer.js": "Mailer dry-run test script"
   }
 }

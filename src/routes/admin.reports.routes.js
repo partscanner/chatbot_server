@@ -10,10 +10,25 @@ import {
   listReports,
   latestReport,
   resolveReportPath,
+  sanitizeFilename,
 } from '../reports/paths.js';
+import { errorToResponse, errorToStatusCode, ReportError } from '../reports/errors.js';
 
 const router = express.Router();
-const LOG_PREFIX = '[ReportAdmin]';
+const LOG_PREFIX = '[ADMIN]';
+
+// ============================================================================
+// SECURITY HEADERS MIDDLEWARE
+// ============================================================================
+
+function securityHeaders(req, res, next) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
+  next();
+}
+
+// Apply to all routes
+router.use(securityHeaders);
 
 // ============================================================================
 // RATE LIMITING (in-memory, token-based)
@@ -81,6 +96,8 @@ setInterval(() => {
 const VALID_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_DATE_FIELDS = ['createdAt', 'updatedAt'];
 const VALID_FORMATS = ['xlsx', 'json'];
+const PAIRS_LIMIT_MIN = 1;
+const PAIRS_LIMIT_MAX = 5000;
 
 function validateDateString(dateStr) {
   if (!dateStr) return true; // Optional
@@ -97,6 +114,31 @@ function validateFormat(format) {
   return VALID_FORMATS.includes(format);
 }
 
+function validatePairsLimit(limit) {
+  if (limit === undefined || limit === null) return true; // Optional
+  if (typeof limit !== 'number') return false;
+  return limit >= PAIRS_LIMIT_MIN && limit <= PAIRS_LIMIT_MAX;
+}
+
+// ============================================================================
+// ERROR HANDLER
+// ============================================================================
+
+function handleRouteError(err, res) {
+  console.error(`${LOG_PREFIX} Error:`, err.message);
+
+  if (err instanceof ReportError) {
+    const status = errorToStatusCode(err);
+    return res.status(status).json(errorToResponse(err));
+  }
+
+  // Generic error - don't expose stack trace
+  res.status(500).json({
+    error: 'Internal Server Error',
+    message: err.message || 'An unexpected error occurred',
+  });
+}
+
 // ============================================================================
 // ROUTES
 // ============================================================================
@@ -109,7 +151,7 @@ function validateFormat(format) {
  *   to?: string (YYYY-MM-DD),
  *   dateField?: 'createdAt' | 'updatedAt',
  *   format?: 'xlsx' | 'json',
- *   pairsLimit?: number,
+ *   pairsLimit?: number (1-5000),
  *   csv?: boolean
  * }
  */
@@ -146,16 +188,17 @@ router.post('/run', adminAuth, reportsRateLimit, async (req, res) => {
       });
     }
 
-    if (pairsLimit !== undefined && (typeof pairsLimit !== 'number' || pairsLimit < 0)) {
+    if (!validatePairsLimit(pairsLimit)) {
       return res.status(400).json({
         error: 'Bad Request',
-        message: 'Invalid "pairsLimit". Must be a non-negative number.',
+        message: `Invalid "pairsLimit". Must be a number between ${PAIRS_LIMIT_MIN} and ${PAIRS_LIMIT_MAX}.`,
       });
     }
 
     console.log(
       `${LOG_PREFIX} Running report: from=${from || 'none'}, to=${to || 'none'}, ` +
-        `format=${format || 'xlsx'}, dateField=${dateField || 'updatedAt'}`
+        `format=${format || 'xlsx'}, dateField=${dateField || 'updatedAt'}, ` +
+        `pairsLimit=${pairsLimit ?? 2000}`
     );
 
     const result = await runReport({
@@ -185,11 +228,7 @@ router.post('/run', adminAuth, reportsRateLimit, async (req, res) => {
       });
     }
   } catch (err) {
-    console.error(`${LOG_PREFIX} Error running report:`, err);
-    res.status(500).json({
-      error: 'Internal Server Error',
-      message: err.message,
-    });
+    handleRouteError(err, res);
   }
 });
 
@@ -216,11 +255,7 @@ router.get('/latest', adminAuth, async (req, res) => {
       mtime: latest.mtime.toISOString(),
     });
   } catch (err) {
-    console.error(`${LOG_PREFIX} Error getting latest report:`, err);
-    res.status(500).json({
-      error: 'Internal Server Error',
-      message: err.message,
-    });
+    handleRouteError(err, res);
   }
 });
 
@@ -241,11 +276,7 @@ router.get('/list', adminAuth, async (req, res) => {
       })),
     });
   } catch (err) {
-    console.error(`${LOG_PREFIX} Error listing reports:`, err);
-    res.status(500).json({
-      error: 'Internal Server Error',
-      message: err.message,
-    });
+    handleRouteError(err, res);
   }
 });
 
@@ -266,6 +297,16 @@ router.get('/download/:file', adminAuth, async (req, res) => {
       });
     }
 
+    // Double-check with sanitization
+    try {
+      sanitizeFilename(file);
+    } catch (err) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Filename contains invalid characters',
+      });
+    }
+
     await ensureReportsDir();
     const filePath = resolveReportPath(file);
 
@@ -282,15 +323,13 @@ router.get('/download/:file', adminAuth, async (req, res) => {
 
     console.log(`${LOG_PREFIX} Downloading: ${file}`);
 
-    // Security headers
+    // Security headers (already set by middleware, but reinforce for download)
     res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     );
     res.setHeader('Content-Length', stats.size);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, max-age=0, must-revalidate');
 
     // Stream the file
     const stream = createReadStream(filePath);
@@ -306,11 +345,7 @@ router.get('/download/:file', adminAuth, async (req, res) => {
       }
     });
   } catch (err) {
-    console.error(`${LOG_PREFIX} Error downloading report:`, err);
-    res.status(500).json({
-      error: 'Internal Server Error',
-      message: err.message,
-    });
+    handleRouteError(err, res);
   }
 });
 
