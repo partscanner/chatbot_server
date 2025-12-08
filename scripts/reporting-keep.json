@@ -2,13 +2,19 @@
   "description": "Files that MUST NOT be deleted even if heuristically unused (dynamic imports or runtime references)",
   "keep": [
     "src/reports/repository.ts",
+    "src/reports/repository.js",
     "src/reports/excelReport.ts",
+    "src/reports/excelReport.js",
     "src/reports/format.ts",
     "src/reports/paths.ts",
+    "src/reports/paths.js",
     "src/reports/runner.ts",
+    "src/reports/runner.js",
     "src/reports/mailer.ts",
+    "src/reports/mailer.js",
     "src/reports/mockRepository.ts",
     "src/reports/csvExport.ts",
+    "src/reports/csvExport.js",
     "src/middleware/rateLimit.ts",
     "src/routes/admin.reports.routes.js",
     "src/utils/dates.ts",
@@ -25,7 +31,13 @@
     "Message.ts": "Legacy fallback model - intentionally preserved for backward compatibility with older data",
     "mockRepository.ts": "Mock data generator for demo/testing without database connection",
     "csvExport.ts": "CSV export functionality for KPIs and vehicle-part pairs",
+    "csvExport.js": "JavaScript version for Node.js server compatibility",
     "rateLimit.ts": "Rate limiting middleware for admin API endpoints",
-    "admin.reports.routes.js": "Express routes for admin report API"
+    "admin.reports.routes.js": "Express routes for admin report API",
+    "excelReport.js": "JavaScript Excel exporter for Node.js server - mirrors TS implementation",
+    "runner.js": "JavaScript report runner that wires metrics → Excel/CSV/JSON output",
+    "repository.js": "JavaScript version of repository aggregations",
+    "paths.js": "JavaScript version of path helpers",
+    "mailer.js": "JavaScript version of email delivery"
   }
 }
