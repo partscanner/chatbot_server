@@ -16,25 +16,17 @@ on:
         description: 'End date (YYYY-MM-DD, optional)'
         required: false
         default: ''
-      skip_quality:
-        description: 'Skip quality gate (true/false)'
-        required: false
-        default: 'false'
 
 env:
   NODE_VERSION: '20'
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────────────
-  # Quality Gate: Dead-code detection + dependency check
+  # Quality Gate: Dependency check (JS-only, no TS tooling)
   # ─────────────────────────────────────────────────────────────────────────────
   quality:
     name: Quality Gate
     runs-on: ubuntu-latest
-    if: github.event.inputs.skip_quality != 'true'
-
-    outputs:
-      has_candidates: ${{ steps.prune.outputs.has_candidates }}
 
     steps:
       - name: Checkout repository
@@ -49,28 +41,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run dead-code detection
-        id: prune
-        run: |
-          npm run prune:report -- --json > prune-output.txt 2>&1 || true
-          if [ -f prune-candidates.json ]; then
-            echo "has_candidates=true" >> $GITHUB_OUTPUT
-            echo "⚠️ Prune candidates found:"
-            cat prune-candidates.json
-          else
-            echo "has_candidates=false" >> $GITHUB_OUTPUT
-            echo "✅ No dead-code candidates"
-          fi
-        continue-on-error: true
-
-      - name: Upload prune candidates
-        if: steps.prune.outputs.has_candidates == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: prune-candidates
-          path: prune-candidates.json
-          retention-days: 7
-
       - name: Run dependency check
         run: npm run deps:check
         continue-on-error: true
@@ -79,11 +49,7 @@ jobs:
         run: |
           echo "## Quality Gate Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ steps.prune.outputs.has_candidates }}" == "true" ]; then
-            echo "⚠️ **Dead-code candidates found** - see prune-candidates artifact" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "✅ No dead-code candidates" >> $GITHUB_STEP_SUMMARY
-          fi
+          echo "✅ Dependency check complete" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Quality gate passed (non-blocking)" >> $GITHUB_STEP_SUMMARY
 
@@ -94,8 +60,8 @@ jobs:
     name: Generate Report
     runs-on: ubuntu-latest
     needs: [quality]
-    # Run even if quality gate is skipped or has warnings
-    if: always() && (needs.quality.result == 'success' || needs.quality.result == 'skipped')
+    # Run even if quality gate has warnings
+    if: always() && needs.quality.result != 'failure'
 
     outputs:
       report_file: ${{ steps.generate.outputs.report_file }}
@@ -123,7 +89,7 @@ jobs:
           MONGODB_URI: ${{ secrets.MONGODB_URI }}
         run: |
           # Build command with optional date parameters
-          ARGS=""
+          ARGS="--format=xlsx"
 
           if [ -n "${{ github.event.inputs.from }}" ]; then
             ARGS="$ARGS --from=${{ github.event.inputs.from }}"
@@ -133,8 +99,8 @@ jobs:
             ARGS="$ARGS --to=${{ github.event.inputs.to }}"
           fi
 
-          echo "Running: npm run report:excel -- $ARGS"
-          npm run report:excel -- $ARGS 2>&1 | tee report-output.log
+          echo "Running: node scripts/generate-report.js $ARGS"
+          node scripts/generate-report.js $ARGS 2>&1 | tee report-output.log
 
           # Extract file path from output
           REPORT_FILE=$(grep -oP 'Excel written: \K.*\.xlsx' report-output.log || echo "")
@@ -165,8 +131,6 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
         run: |
-          # Email is handled by the report script itself when SMTP vars are set
-          # Just log confirmation
           echo "📧 Email delivery configured"
           echo "   SMTP_HOST: $SMTP_HOST"
           echo "   REPORT_EMAIL_TO: $REPORT_EMAIL_TO"
@@ -182,6 +146,7 @@ jobs:
           echo "| **Report File** | \`${{ steps.generate.outputs.report_file }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| **Date Range** | ${{ github.event.inputs.from || 'All time' }} → ${{ github.event.inputs.to || 'Now' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| **Artifact** | \`operational-report\` (30 days retention) |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Runtime** | JavaScript (Node.js) |" >> $GITHUB_STEP_SUMMARY
           if [ "${{ steps.email.outputs.sent }}" == "true" ]; then
             echo "| **Email** | ✅ Sent |" >> $GITHUB_STEP_SUMMARY
           else
