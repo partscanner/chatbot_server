@@ -1,13 +1,16 @@
 #!/usr/bin/env tsx
 import 'dotenv/config';
-import { mkdir } from 'fs/promises';
-import { dirname, resolve } from 'path';
+import { resolve, join } from 'path';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
-import dayjs from 'dayjs';
 import { connectMongo } from '../src/db/conn.js';
 import { gatherAllMetrics } from '../src/reports/repository.js';
 import { writeExcelReport } from '../src/reports/excelReport.js';
+import {
+  reportFileName,
+  reportOutDir,
+  ensureReportsDir,
+} from '../src/reports/paths.js';
 
 interface ReportArgs {
   from?: string;
@@ -16,22 +19,6 @@ interface ReportArgs {
   dateField: 'createdAt' | 'updatedAt';
   format: 'json' | 'xlsx';
   out?: string;
-}
-
-/**
- * Generate default Excel output path.
- */
-function getDefaultExcelPath(): string {
-  const timestamp = dayjs().format('YYYYMMDD-HHmm');
-  return `./reports/whatsapp-report-${timestamp}.xlsx`;
-}
-
-/**
- * Ensure directory exists for a file path.
- */
-async function ensureDir(filePath: string): Promise<void> {
-  const dir = dirname(filePath);
-  await mkdir(dir, { recursive: true });
 }
 
 async function main(): Promise<void> {
@@ -92,11 +79,12 @@ async function main(): Promise<void> {
 
   // Output based on format
   if (format === 'xlsx') {
-    const outPath = out ?? getDefaultExcelPath();
+    // Use provided path or generate default
+    const outPath = out ?? join(reportOutDir(), reportFileName());
     const absolutePath = resolve(outPath);
 
     // Ensure reports directory exists
-    await ensureDir(absolutePath);
+    await ensureReportsDir();
 
     // Write Excel report
     await writeExcelReport(
