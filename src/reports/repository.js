@@ -4,6 +4,16 @@ import Conversation from '../models/Conversation.js';
 import PartRequest from '../models/PartRequest.js';
 import Message from '../models/Message.js';
 
+const LOG_PREFIX = '[REPO]';
+
+/**
+ * Check if conversation lookup is enabled via environment.
+ */
+function isConvLookupEnabled() {
+  const val = process.env.PR_LOOKUP_CONV;
+  return val === 'true' || val === '1';
+}
+
 /**
  * Parse optional from/to date strings into Date objects.
  * @param {string} [from] - Start date (YYYY-MM-DD)
@@ -143,32 +153,118 @@ export async function countUsersWithMoreThanOneInbound(params = {}) {
 
 /**
  * List vehicle/part pairs from PartRequest.
+ * Coalesces plate from: $plate → $vehicle.plate → (optional) Conversation.plate
  * @param {{ from?: string, to?: string, limit?: number }} params
  * @returns {Promise<Array>}
  */
 export async function listVehiclePartPairs(params = {}) {
   const range = parseRange(params.from, params.to);
   const limit = params.limit ?? 2000;
+  const lookupConv = isConvLookupEnabled();
 
   const match = {};
   applyRange(match, 'createdAt', range);
 
-  const results = await PartRequest.aggregate([
+  // Build aggregation pipeline
+  const pipeline = [
     { $match: match },
     { $sort: { createdAt: -1 } },
     { $limit: limit },
-    {
+  ];
+
+  if (lookupConv) {
+    console.log(`${LOG_PREFIX} Conversation lookup enabled for plate enrichment`);
+
+    // Add userId field for lookup if not present
+    pipeline.push({
+      $addFields: {
+        _prPlate: {
+          $ifNull: [
+            '$plate',
+            { $ifNull: ['$vehicle.plate', null] },
+          ],
+        },
+        _prCreatedAt: '$createdAt',
+        _userId: '$userId',
+      },
+    });
+
+    // Lookup conversations by userId within ±7 days of PartRequest
+    pipeline.push({
+      $lookup: {
+        from: 'conversations',
+        let: {
+          userId: '$_userId',
+          prDate: '$_prCreatedAt',
+        },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ['$userId', '$$userId'] },
+                  {
+                    $gte: [
+                      '$createdAt',
+                      { $subtract: ['$$prDate', 7 * 24 * 60 * 60 * 1000] },
+                    ],
+                  },
+                  {
+                    $lte: [
+                      '$createdAt',
+                      { $add: ['$$prDate', 7 * 24 * 60 * 60 * 1000] },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+          { $sort: { createdAt: -1 } },
+          { $limit: 1 },
+          { $project: { plate: 1 } },
+        ],
+        as: '_convMatch',
+      },
+    });
+
+    // Coalesce plate: PR.plate → PR.vehicle.plate → Conversation.plate
+    pipeline.push({
       $project: {
         _id: 0,
-        plate: { $ifNull: ['$vehicle.plate', null] },
+        plate: {
+          $ifNull: [
+            '$_prPlate',
+            { $ifNull: [{ $first: '$_convMatch.plate' }, null] },
+          ],
+        },
         vehicleMake: { $ifNull: ['$vehicle.make', null] },
         vehicleModel: { $ifNull: ['$vehicle.model', null] },
         year: { $ifNull: ['$vehicle.year', null] },
         partDescription: { $ifNull: ['$partDescription', null] },
         createdAt: 1,
       },
-    },
-  ]);
+    });
+  } else {
+    // Simple coalesce without conversation lookup
+    pipeline.push({
+      $project: {
+        _id: 0,
+        plate: {
+          $ifNull: [
+            '$plate',
+            { $ifNull: ['$vehicle.plate', null] },
+          ],
+        },
+        vehicleMake: { $ifNull: ['$vehicle.make', null] },
+        vehicleModel: { $ifNull: ['$vehicle.model', null] },
+        year: { $ifNull: ['$vehicle.year', null] },
+        partDescription: { $ifNull: ['$partDescription', null] },
+        createdAt: 1,
+      },
+    });
+  }
+
+  const results = await PartRequest.aggregate(pipeline);
 
   return results;
 }
@@ -222,4 +318,3 @@ export async function gatherAllMetrics(params = {}) {
     usersWon,
   };
 }
-
