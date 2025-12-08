@@ -1,6 +1,7 @@
 import express from 'express';
 import whatsappRoutes from './routes/whatsapp.routes.js';
 import adminPartRequestsRoutes from './routes/admin.partRequests.routes.js';
+import adminReportsRoutes from './routes/admin.reports.routes.js';
 import humanReplyRoutes from './routes/human.reply.routes.js';
 import debugRoutes from './routes/debug.routes.js';
 import studioRoutes from './routes/studio.routes.js';
@@ -69,6 +70,10 @@ console.log('👥 Agent dashboard API enabled at /agent/*');
 
 // Admin API routes (protected by adminAuth middleware)
 app.use('/admin/part-requests', adminAuth, adminPartRequestsRoutes);
+
+// Admin Reports API (protected by adminAuth middleware)
+app.use('/admin/reports', adminReportsRoutes);
+console.log('📊 Admin reports API enabled at /admin/reports/*');
 
 // Human agent reply API (protected by adminAuth middleware)
 app.use('/api/human', humanReplyRoutes);
