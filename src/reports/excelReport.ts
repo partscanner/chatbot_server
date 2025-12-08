@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { safePercent, formatRange } from './format.js';
+import { formatRange, asPercentFormula, fmtDateRange, parseDate } from './format.js';
 
 export interface VehiclePartPair {
   createdAt?: string | Date | null;
@@ -22,23 +22,90 @@ export interface ReportInput {
   meta?: { generatedAt?: Date };
 }
 
-// Style constants
+// ============================================================================
+// STYLE DEFINITIONS
+// ============================================================================
+
 const COLORS = {
   brandAccent: 'FF0EA5E9', // Cyan accent
   headerBg: 'FF111827', // Near-black
   headerFont: 'FFFFFFFF', // White
   zebraLight: 'FFF3F4F6', // Very light gray
   notesGray: 'FF6B7280', // Medium gray for notes
+  kpiValueBg: 'FFDBEAFE', // Light blue for KPI values
+  rateValueBg: 'FFECFDF5', // Light green for rates
 };
 
-const FONTS = {
-  base: { name: 'Calibri', size: 11 },
-  title: { name: 'Calibri', size: 16, bold: true },
-  sectionHeader: { name: 'Calibri', size: 12, bold: true },
-  header: { name: 'Calibri', size: 11, bold: true, color: { argb: COLORS.headerFont } },
-  italic: { name: 'Calibri', size: 11, italic: true },
-  notes: { name: 'Calibri', size: 10, color: { argb: COLORS.notesGray } },
-};
+/**
+ * Build shared cell styles.
+ */
+function buildStyles() {
+  return {
+    title: {
+      font: { name: 'Calibri', size: 18, bold: true, color: { argb: 'FF1F2937' } },
+      alignment: { vertical: 'middle' as const, horizontal: 'left' as const },
+    },
+    subheader: {
+      font: { name: 'Calibri', size: 12, bold: true, color: { argb: 'FF374151' } },
+      alignment: { vertical: 'middle' as const, horizontal: 'left' as const },
+    },
+    kpiLabel: {
+      font: { name: 'Calibri', size: 11 },
+      alignment: { vertical: 'middle' as const, horizontal: 'left' as const },
+    },
+    kpiValue: {
+      font: { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF1E40AF' } },
+      alignment: { vertical: 'middle' as const, horizontal: 'right' as const },
+      fill: {
+        type: 'pattern' as const,
+        pattern: 'solid' as const,
+        fgColor: { argb: COLORS.kpiValueBg },
+      },
+    },
+    rateLabel: {
+      font: { name: 'Calibri', size: 11, italic: true },
+      alignment: { vertical: 'middle' as const, horizontal: 'left' as const },
+    },
+    rateValue: {
+      font: { name: 'Calibri', size: 12, bold: true, color: { argb: 'FF047857' } },
+      alignment: { vertical: 'middle' as const, horizontal: 'right' as const },
+      fill: {
+        type: 'pattern' as const,
+        pattern: 'solid' as const,
+        fgColor: { argb: COLORS.rateValueBg },
+      },
+    },
+    header: {
+      font: { name: 'Calibri', size: 11, bold: true, color: { argb: COLORS.headerFont } },
+      fill: {
+        type: 'pattern' as const,
+        pattern: 'solid' as const,
+        fgColor: { argb: COLORS.headerBg },
+      },
+      alignment: { vertical: 'middle' as const, horizontal: 'center' as const },
+    },
+    notes: {
+      font: { name: 'Calibri', size: 10, color: { argb: COLORS.notesGray } },
+    },
+    base: {
+      font: { name: 'Calibri', size: 11 },
+    },
+  };
+}
+
+const STYLES = buildStyles();
+
+/**
+ * Apply thin border to a cell.
+ */
+function applyThinBorder(cell: ExcelJS.Cell): void {
+  cell.border = {
+    top: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+    left: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+    bottom: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+    right: { style: 'thin', color: { argb: 'FFE5E7EB' } },
+  };
+}
 
 /**
  * Auto-fit column widths based on content.
@@ -46,7 +113,7 @@ const FONTS = {
 function autoFitColumns(
   worksheet: ExcelJS.Worksheet,
   minWidth = 10,
-  maxWidth = 42
+  maxWidth = 50
 ): void {
   worksheet.columns.forEach((column) => {
     let maxLength = minWidth;
@@ -57,15 +124,13 @@ function autoFitColumns(
 
       if (cellValue !== null && cellValue !== undefined) {
         if (typeof cellValue === 'string') {
-          length = cellValue.length;
+          length = Math.min(cellValue.length, 60);
         } else if (typeof cellValue === 'number') {
-          length = cellValue.toString().length;
+          length = cellValue.toString().length + 2;
         } else if (cellValue instanceof Date) {
-          length = 16; // "yyyy-mm-dd hh:mm"
-        } else if (typeof cellValue === 'object' && 'richText' in cellValue) {
-          length = (cellValue as ExcelJS.CellRichTextValue).richText
-            .map((rt) => rt.text.length)
-            .reduce((a, b) => a + b, 0);
+          length = 16;
+        } else if (typeof cellValue === 'object' && 'formula' in cellValue) {
+          length = 10; // formulas display shorter
         } else {
           length = String(cellValue).length;
         }
@@ -81,32 +146,15 @@ function autoFitColumns(
 }
 
 /**
- * Apply thin border to a cell.
- */
-function applyThinBorder(cell: ExcelJS.Cell): void {
-  cell.border = {
-    top: { style: 'thin', color: { argb: 'FFE5E7EB' } },
-    left: { style: 'thin', color: { argb: 'FFE5E7EB' } },
-    bottom: { style: 'thin', color: { argb: 'FFE5E7EB' } },
-    right: { style: 'thin', color: { argb: 'FFE5E7EB' } },
-  };
-}
-
-/**
  * Apply header row styling.
  */
 function styleHeaderRow(row: ExcelJS.Row): void {
   row.eachCell((cell) => {
-    cell.font = FONTS.header;
-    cell.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: COLORS.headerBg },
-    };
-    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    Object.assign(cell, { font: STYLES.header.font, fill: STYLES.header.fill });
+    cell.alignment = STYLES.header.alignment;
     applyThinBorder(cell);
   });
-  row.height = 22;
+  row.height = 24;
 }
 
 /**
@@ -121,31 +169,33 @@ function applyZebraStriping(
     const row = worksheet.getRow(i);
     if ((i - startRow) % 2 === 1) {
       row.eachCell((cell) => {
-        cell.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: COLORS.zebraLight },
-        };
+        if (!cell.fill || (cell.fill as ExcelJS.FillPattern).pattern !== 'solid') {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: COLORS.zebraLight },
+          };
+        }
       });
     }
   }
 }
 
+// ============================================================================
+// SUMMARY SHEET
+// ============================================================================
+
 /**
- * Create the Summary sheet.
+ * Create the Summary sheet with KPIs and derived rates (as Excel formulas).
  */
-function createSummarySheet(
-  workbook: ExcelJS.Workbook,
-  input: ReportInput
-): void {
+function createSummarySheet(workbook: ExcelJS.Workbook, input: ReportInput): void {
   const sheet = workbook.addWorksheet('Summary');
   const { range, metrics, meta } = input;
   const generatedAt = meta?.generatedAt ?? new Date();
 
   // Brand accent bar (row 1)
-  sheet.mergeCells('A1:Z1');
-  const accentRow = sheet.getRow(1);
-  accentRow.height = 6;
+  sheet.mergeCells('A1:G1');
+  sheet.getRow(1).height = 6;
   sheet.getCell('A1').fill = {
     type: 'pattern',
     pattern: 'solid',
@@ -153,129 +203,185 @@ function createSummarySheet(
   };
 
   // Title row (row 2)
-  sheet.mergeCells('A2:F2');
+  sheet.mergeCells('A2:G2');
   const titleCell = sheet.getCell('A2');
   titleCell.value = 'WhatsApp Parts Bot – Operational Report';
-  titleCell.font = FONTS.title;
-  titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
-  sheet.getRow(2).height = 28;
+  titleCell.font = STYLES.title.font;
+  titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  sheet.getRow(2).height = 36;
 
   // Date range and generated timestamp (row 3)
-  const rangeStr = formatRange(range.from, range.to);
-  const genStr = generatedAt.toISOString().replace('T', ' ').slice(0, 19);
+  const startDate = parseDate(range.from);
+  const endDate = parseDate(range.to);
+  const rangeStr = fmtDateRange(startDate, endDate);
+  const genStr = generatedAt.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 
-  sheet.getCell('A3').value = 'Date range:';
-  sheet.getCell('A3').font = { ...FONTS.base, bold: true };
-  sheet.getCell('B3').value = rangeStr;
-  sheet.getCell('B3').font = FONTS.base;
-
-  sheet.getCell('D3').value = 'Generated at:';
-  sheet.getCell('D3').font = { ...FONTS.base, bold: true };
-  sheet.getCell('E3').value = genStr;
-  sheet.getCell('E3').font = FONTS.base;
-
-  sheet.getRow(3).height = 18;
+  sheet.mergeCells('A3:G3');
+  const subTitleCell = sheet.getCell('A3');
+  subTitleCell.value = `Period: ${rangeStr}  |  Generated: ${genStr}`;
+  subTitleCell.font = { name: 'Calibri', size: 11, color: { argb: 'FF6B7280' } };
+  subTitleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  sheet.getRow(3).height = 22;
 
   // Empty row
-  sheet.getRow(4).height = 12;
+  sheet.getRow(4).height = 14;
 
-  // KPI Section header
+  // KPI Section header (row 5)
   sheet.getCell('A5').value = 'Key Performance Indicators';
-  sheet.getCell('A5').font = FONTS.sectionHeader;
-  sheet.getRow(5).height = 20;
+  sheet.getCell('A5').font = STYLES.subheader.font;
+  sheet.mergeCells('A5:C5');
+  sheet.getRow(5).height = 24;
 
-  // KPI grid (rows 6-9)
-  const kpis = [
-    ['Distinct users who wrote', metrics.distinctUsersWhoWrote],
-    ['Reached human handoff', metrics.reachedHumanHandoff],
-    ['Users who wrote > 1 time', metrics.usersWithMoreThanOneInbound],
-    ['Users in "Won"', metrics.usersWon],
-  ];
+  // KPI grid with cell references for formulas
+  const kpiRows = {
+    distinct: 6,
+    handoff: 7,
+    repeat: 8,
+    won: 9,
+  };
 
-  let currentRow = 6;
-  kpis.forEach(([label, value]) => {
-    const labelCell = sheet.getCell(`A${currentRow}`);
-    const valueCell = sheet.getCell(`B${currentRow}`);
+  // Row 6: Distinct users who wrote
+  sheet.getCell(`A${kpiRows.distinct}`).value = 'Distinct users who wrote';
+  sheet.getCell(`A${kpiRows.distinct}`).font = STYLES.kpiLabel.font;
+  sheet.getCell(`B${kpiRows.distinct}`).value = metrics.distinctUsersWhoWrote;
+  sheet.getCell(`B${kpiRows.distinct}`).font = STYLES.kpiValue.font;
+  sheet.getCell(`B${kpiRows.distinct}`).fill = STYLES.kpiValue.fill;
+  sheet.getCell(`B${kpiRows.distinct}`).numFmt = '#,##0';
+  sheet.getCell(`B${kpiRows.distinct}`).alignment = STYLES.kpiValue.alignment;
+  applyThinBorder(sheet.getCell(`A${kpiRows.distinct}`));
+  applyThinBorder(sheet.getCell(`B${kpiRows.distinct}`));
 
-    labelCell.value = label as string;
-    labelCell.font = FONTS.base;
-    labelCell.alignment = { horizontal: 'left' };
-    applyThinBorder(labelCell);
+  // Row 7: Reached human handoff
+  sheet.getCell(`A${kpiRows.handoff}`).value = 'Reached human handoff';
+  sheet.getCell(`A${kpiRows.handoff}`).font = STYLES.kpiLabel.font;
+  sheet.getCell(`B${kpiRows.handoff}`).value = metrics.reachedHumanHandoff;
+  sheet.getCell(`B${kpiRows.handoff}`).font = STYLES.kpiValue.font;
+  sheet.getCell(`B${kpiRows.handoff}`).fill = STYLES.kpiValue.fill;
+  sheet.getCell(`B${kpiRows.handoff}`).numFmt = '#,##0';
+  sheet.getCell(`B${kpiRows.handoff}`).alignment = STYLES.kpiValue.alignment;
+  applyThinBorder(sheet.getCell(`A${kpiRows.handoff}`));
+  applyThinBorder(sheet.getCell(`B${kpiRows.handoff}`));
 
-    valueCell.value = value as number;
-    valueCell.font = { ...FONTS.base, bold: true };
-    valueCell.alignment = { horizontal: 'right' };
-    applyThinBorder(valueCell);
+  // Row 8: Users who wrote > 1 time
+  sheet.getCell(`A${kpiRows.repeat}`).value = 'Users who wrote > 1 time';
+  sheet.getCell(`A${kpiRows.repeat}`).font = STYLES.kpiLabel.font;
+  sheet.getCell(`B${kpiRows.repeat}`).value = metrics.usersWithMoreThanOneInbound;
+  sheet.getCell(`B${kpiRows.repeat}`).font = STYLES.kpiValue.font;
+  sheet.getCell(`B${kpiRows.repeat}`).fill = STYLES.kpiValue.fill;
+  sheet.getCell(`B${kpiRows.repeat}`).numFmt = '#,##0';
+  sheet.getCell(`B${kpiRows.repeat}`).alignment = STYLES.kpiValue.alignment;
+  applyThinBorder(sheet.getCell(`A${kpiRows.repeat}`));
+  applyThinBorder(sheet.getCell(`B${kpiRows.repeat}`));
 
-    currentRow++;
-  });
+  // Row 9: Users in "Won"
+  sheet.getCell(`A${kpiRows.won}`).value = 'Users in "Won"';
+  sheet.getCell(`A${kpiRows.won}`).font = STYLES.kpiLabel.font;
+  sheet.getCell(`B${kpiRows.won}`).value = metrics.usersWon;
+  sheet.getCell(`B${kpiRows.won}`).font = STYLES.kpiValue.font;
+  sheet.getCell(`B${kpiRows.won}`).fill = STYLES.kpiValue.fill;
+  sheet.getCell(`B${kpiRows.won}`).numFmt = '#,##0';
+  sheet.getCell(`B${kpiRows.won}`).alignment = STYLES.kpiValue.alignment;
+  applyThinBorder(sheet.getCell(`A${kpiRows.won}`));
+  applyThinBorder(sheet.getCell(`B${kpiRows.won}`));
 
   // Empty row
-  sheet.getRow(10).height = 12;
+  sheet.getRow(10).height = 14;
 
-  // Derived rates section
+  // Derived Rates section (row 11)
   sheet.getCell('A11').value = 'Derived Rates';
-  sheet.getCell('A11').font = FONTS.sectionHeader;
-  sheet.getRow(11).height = 20;
+  sheet.getCell('A11').font = STYLES.subheader.font;
+  sheet.mergeCells('A11:C11');
+  sheet.getRow(11).height = 24;
 
-  const { distinctUsersWhoWrote, reachedHumanHandoff, usersWithMoreThanOneInbound, usersWon } = metrics;
+  // Rate rows using Excel formulas
+  const rateRows = {
+    handoffRate: 12,
+    repeatRate: 13,
+    winRate: 14,
+  };
 
-  const rates = [
-    ['Handoff rate', safePercent(reachedHumanHandoff, distinctUsersWhoWrote)],
-    ['Repeat writers rate', safePercent(usersWithMoreThanOneInbound, distinctUsersWhoWrote)],
-    ['Win rate (of handoffs)', safePercent(usersWon, reachedHumanHandoff)],
-  ];
+  // Handoff % = handoff / distinct (row 12)
+  sheet.getCell(`A${rateRows.handoffRate}`).value = 'Handoff %';
+  sheet.getCell(`A${rateRows.handoffRate}`).font = STYLES.rateLabel.font;
+  sheet.getCell(`B${rateRows.handoffRate}`).value = {
+    formula: asPercentFormula(`B${kpiRows.handoff}`, `B${kpiRows.distinct}`),
+  };
+  sheet.getCell(`B${rateRows.handoffRate}`).font = STYLES.rateValue.font;
+  sheet.getCell(`B${rateRows.handoffRate}`).fill = STYLES.rateValue.fill;
+  sheet.getCell(`B${rateRows.handoffRate}`).numFmt = '0.0%';
+  sheet.getCell(`B${rateRows.handoffRate}`).alignment = STYLES.rateValue.alignment;
+  applyThinBorder(sheet.getCell(`A${rateRows.handoffRate}`));
+  applyThinBorder(sheet.getCell(`B${rateRows.handoffRate}`));
 
-  currentRow = 12;
-  rates.forEach(([label, value]) => {
-    const labelCell = sheet.getCell(`A${currentRow}`);
-    const valueCell = sheet.getCell(`B${currentRow}`);
+  // Repeat % = users>1 / distinct (row 13)
+  sheet.getCell(`A${rateRows.repeatRate}`).value = 'Repeat %';
+  sheet.getCell(`A${rateRows.repeatRate}`).font = STYLES.rateLabel.font;
+  sheet.getCell(`B${rateRows.repeatRate}`).value = {
+    formula: asPercentFormula(`B${kpiRows.repeat}`, `B${kpiRows.distinct}`),
+  };
+  sheet.getCell(`B${rateRows.repeatRate}`).font = STYLES.rateValue.font;
+  sheet.getCell(`B${rateRows.repeatRate}`).fill = STYLES.rateValue.fill;
+  sheet.getCell(`B${rateRows.repeatRate}`).numFmt = '0.0%';
+  sheet.getCell(`B${rateRows.repeatRate}`).alignment = STYLES.rateValue.alignment;
+  applyThinBorder(sheet.getCell(`A${rateRows.repeatRate}`));
+  applyThinBorder(sheet.getCell(`B${rateRows.repeatRate}`));
 
-    labelCell.value = label;
-    labelCell.font = FONTS.italic;
-    labelCell.alignment = { horizontal: 'left' };
-    applyThinBorder(labelCell);
-
-    valueCell.value = value;
-    valueCell.font = { ...FONTS.base, bold: true };
-    valueCell.alignment = { horizontal: 'right' };
-    applyThinBorder(valueCell);
-
-    currentRow++;
-  });
+  // Win % = won / distinct (row 14)
+  sheet.getCell(`A${rateRows.winRate}`).value = 'Win %';
+  sheet.getCell(`A${rateRows.winRate}`).font = STYLES.rateLabel.font;
+  sheet.getCell(`B${rateRows.winRate}`).value = {
+    formula: asPercentFormula(`B${kpiRows.won}`, `B${kpiRows.distinct}`),
+  };
+  sheet.getCell(`B${rateRows.winRate}`).font = STYLES.rateValue.font;
+  sheet.getCell(`B${rateRows.winRate}`).fill = STYLES.rateValue.fill;
+  sheet.getCell(`B${rateRows.winRate}`).numFmt = '0.0%';
+  sheet.getCell(`B${rateRows.winRate}`).alignment = STYLES.rateValue.alignment;
+  applyThinBorder(sheet.getCell(`A${rateRows.winRate}`));
+  applyThinBorder(sheet.getCell(`B${rateRows.winRate}`));
 
   // Empty row
-  sheet.getRow(15).height = 12;
+  sheet.getRow(15).height = 14;
 
-  // Notes section
-  sheet.getCell('A16').value = 'Notes';
-  sheet.getCell('A16').font = FONTS.sectionHeader;
-  sheet.getRow(16).height = 18;
+  // Notes section (row 16+)
+  sheet.getCell('A16').value = 'Data Sources & Notes';
+  sheet.getCell('A16').font = STYLES.subheader.font;
+  sheet.mergeCells('A16:G16');
+  sheet.getRow(16).height = 20;
 
   const notes = [
     '• Inbound users counted from ConversationMessage collection; legacy Message used as fallback.',
     '• Human handoff inferred from Conversation creation.',
     '• "Won" status measured from Conversation workflowStatus field.',
+    '• Derived rates are computed using Excel formulas for transparency and auditability.',
   ];
 
-  currentRow = 17;
+  let currentRow = 17;
   notes.forEach((note) => {
     sheet.getCell(`A${currentRow}`).value = note;
-    sheet.getCell(`A${currentRow}`).font = FONTS.notes;
-    sheet.mergeCells(`A${currentRow}:F${currentRow}`);
+    sheet.getCell(`A${currentRow}`).font = STYLES.notes.font;
+    sheet.mergeCells(`A${currentRow}:G${currentRow}`);
     currentRow++;
   });
 
   // Set column widths
-  sheet.getColumn('A').width = 28;
-  sheet.getColumn('B').width = 18;
+  sheet.getColumn('A').width = 30;
+  sheet.getColumn('B').width = 16;
   sheet.getColumn('C').width = 4;
-  sheet.getColumn('D').width = 14;
-  sheet.getColumn('E').width = 22;
+  sheet.getColumn('D').width = 4;
+  sheet.getColumn('E').width = 4;
+  sheet.getColumn('F').width = 4;
+  sheet.getColumn('G').width = 4;
+
+  // Freeze header area
+  sheet.views = [{ state: 'frozen', ySplit: 3 }];
 }
 
+// ============================================================================
+// VEHICLE-PART PAIRS SHEET
+// ============================================================================
+
 /**
- * Create the Vehicle-Part Pairs sheet.
+ * Create the Vehicle-Part Pairs sheet with table styling.
  */
 function createVehiclePartPairsSheet(
   workbook: ExcelJS.Workbook,
@@ -284,7 +390,7 @@ function createVehiclePartPairsSheet(
   const sheet = workbook.addWorksheet('Vehicle-Part Pairs');
 
   // Headers
-  const headers = ['CreatedAt', 'Plate', 'Make', 'Model', 'Year', 'PartDescription'];
+  const headers = ['CreatedAt', 'Plate', 'Make', 'Model', 'Year', 'Part Description'];
   const headerRow = sheet.addRow(headers);
   styleHeaderRow(headerRow);
 
@@ -308,18 +414,25 @@ function createVehiclePartPairsSheet(
       }
     }
 
+    // Convert year to number if possible
+    let yearValue: number | string = '';
+    if (pair.year !== null && pair.year !== undefined) {
+      const numYear = typeof pair.year === 'string' ? parseInt(pair.year, 10) : pair.year;
+      yearValue = isNaN(numYear) ? pair.year : numYear;
+    }
+
     const row = sheet.addRow([
       createdAtValue,
       pair.plate ?? '',
       pair.vehicleMake ?? '',
       pair.vehicleModel ?? '',
-      pair.year ?? '',
+      yearValue,
       pair.partDescription ?? '',
     ]);
 
-    // Apply font
+    // Apply base font
     row.eachCell((cell) => {
-      cell.font = FONTS.base;
+      cell.font = STYLES.base.font;
       applyThinBorder(cell);
     });
 
@@ -330,8 +443,19 @@ function createVehiclePartPairsSheet(
     }
     createdAtCell.alignment = { horizontal: 'left' };
 
-    // Year right-aligned
-    row.getCell(5).alignment = { horizontal: 'right' };
+    // Plate as text
+    row.getCell(2).alignment = { horizontal: 'left' };
+
+    // Year right-aligned, number format
+    const yearCell = row.getCell(5);
+    yearCell.alignment = { horizontal: 'right' };
+    if (typeof yearValue === 'number') {
+      yearCell.numFmt = '0';
+    }
+
+    // Part description with wrapped text
+    const descCell = row.getCell(6);
+    descCell.alignment = { wrapText: true, vertical: 'top' };
   });
 
   // Apply zebra striping
@@ -339,9 +463,26 @@ function createVehiclePartPairsSheet(
     applyZebraStriping(sheet, 2, sortedPairs.length + 1);
   }
 
-  // Auto-fit columns
-  autoFitColumns(sheet, 10, 42);
+  // Enable autofilter on header row
+  if (sortedPairs.length > 0) {
+    sheet.autoFilter = {
+      from: 'A1',
+      to: `F${sortedPairs.length + 1}`,
+    };
+  }
+
+  // Set column widths
+  sheet.getColumn(1).width = 18; // CreatedAt
+  sheet.getColumn(2).width = 14; // Plate
+  sheet.getColumn(3).width = 20; // Make
+  sheet.getColumn(4).width = 20; // Model
+  sheet.getColumn(5).width = 8; // Year
+  sheet.getColumn(6).width = 40; // Part Description
 }
+
+// ============================================================================
+// MAIN EXPORT
+// ============================================================================
 
 /**
  * Write the Excel report to a file.
@@ -352,8 +493,15 @@ export async function writeExcelReport(
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook();
 
+  // Set workbook metadata
   workbook.creator = 'WhatsApp Parts Bot';
-  workbook.created = new Date();
+  workbook.title = 'Operational Report';
+  workbook.subject = 'WhatsApp Parts Bot KPIs and Vehicle-Part Requests';
+  workbook.company = 'Parts Scanner';
+  workbook.keywords = 'whatsapp,parts,report,kpi,metrics';
+  workbook.category = 'Reports';
+  workbook.created = input.meta?.generatedAt ?? new Date();
+  workbook.modified = new Date();
 
   // Create sheets
   createSummarySheet(workbook, input);
@@ -362,4 +510,3 @@ export async function writeExcelReport(
   // Write to file
   await workbook.xlsx.writeFile(filePath);
 }
-

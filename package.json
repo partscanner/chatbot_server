@@ -16,6 +16,8 @@
     "report:json": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31",
     "report:excel": "tsx scripts/generate-report.ts --format=xlsx --from=2025-01-01 --to=2025-12-31",
     "report:excel:now": "tsx scripts/generate-report.ts --format=xlsx",
+    "report:excel:mock": "tsx scripts/generate-report.ts --format=xlsx --mock",
+    "report:excel:mock:csv": "tsx scripts/generate-report.ts --format=xlsx --mock --csv",
     "report": "tsx scripts/generate-report.ts",
     "lint": "eslint src/**/*.ts scripts/**/*.ts --max-warnings 0",
     "lint:unused": "ts-prune -p tsconfig.json --ignore \"src/reports/**/__mocks__/**|src/**/index.ts\"",

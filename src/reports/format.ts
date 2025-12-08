@@ -1,6 +1,7 @@
 /**
  * Formatting utilities for reports.
  */
+import dayjs from 'dayjs';
 
 /**
  * Calculate percentage safely, returning "—" when denominator is 0.
@@ -38,3 +39,40 @@ export function formatRange(from?: string, to?: string): string {
   return `${from} → ${to}`;
 }
 
+/**
+ * Generate an Excel formula string for percentage with error guard.
+ * Returns IFERROR(numerator/denom, 0) formula.
+ */
+export function asPercentFormula(numeratorRef: string, denomRef: string): string {
+  return `IFERROR(${numeratorRef}/${denomRef},0)`;
+}
+
+/**
+ * Format date range for Summary header (concise human-readable).
+ */
+export function fmtDateRange(start?: Date | null, end?: Date | null): string {
+  if (!start && !end) {
+    return 'All time';
+  }
+
+  const fmt = (d: Date) => dayjs(d).format('MMM D, YYYY');
+
+  if (!start && end) {
+    return `Until ${fmt(end)}`;
+  }
+
+  if (start && !end) {
+    return `From ${fmt(start)}`;
+  }
+
+  return `${fmt(start!)} – ${fmt(end!)}`;
+}
+
+/**
+ * Parse date string to Date object if valid.
+ */
+export function parseDate(dateStr?: string): Date | null {
+  if (!dateStr) return null;
+  const d = dayjs(dateStr);
+  return d.isValid() ? d.toDate() : null;
+}

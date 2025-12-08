@@ -7,6 +7,8 @@
     "src/reports/paths.ts",
     "src/reports/runner.ts",
     "src/reports/mailer.ts",
+    "src/reports/mockRepository.ts",
+    "src/reports/csvExport.ts",
     "src/utils/dates.ts",
     "src/db/conn.ts",
     "scripts/generate-report.ts",
@@ -18,7 +20,8 @@
     "src/reports/models/Message.ts"
   ],
   "notes": {
-    "Message.ts": "Legacy fallback model - intentionally preserved for backward compatibility with older data"
+    "Message.ts": "Legacy fallback model - intentionally preserved for backward compatibility with older data",
+    "mockRepository.ts": "Mock data generator for demo/testing without database connection",
+    "csvExport.ts": "CSV export functionality for KPIs and vehicle-part pairs"
   }
 }
-
