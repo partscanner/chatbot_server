@@ -12,22 +12,17 @@
     "test:e2e:send": "node test-scripts/send-test-message.js",
     "test:e2e:webhook": "node test-scripts/simulate-webhook.js",
     "seed:agent": "node scripts/seed-agent.js",
-    "report:dev": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31 --dry",
-    "report:json": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31",
-    "report:excel": "tsx scripts/generate-report.ts --format=xlsx --from=2025-01-01 --to=2025-12-31",
-    "report:excel:now": "tsx scripts/generate-report.ts --format=xlsx",
-    "report:excel:mock": "tsx scripts/generate-report.ts --format=xlsx --mock",
-    "report:excel:mock:csv": "tsx scripts/generate-report.ts --format=xlsx --mock --csv",
-    "report": "tsx scripts/generate-report.ts",
-    "lint": "eslint src/**/*.ts scripts/**/*.ts --max-warnings 0",
-    "lint:unused": "ts-prune -p tsconfig.json --ignore \"src/reports/**/__mocks__/**|src/**/index.ts\"",
+    "report:dev": "node scripts/generate-report.js --from=2025-01-01 --to=2025-12-31 --dry",
+    "report:json": "node scripts/generate-report.js --from=2025-01-01 --to=2025-12-31",
+    "report:excel": "node scripts/generate-report.js --format=xlsx --from=2025-01-01 --to=2025-12-31",
+    "report:excel:now": "node scripts/generate-report.js --format=xlsx",
+    "report:excel:mock": "node scripts/generate-report.js --format=xlsx --mock",
+    "report:excel:mock:csv": "node scripts/generate-report.js --format=xlsx --mock --csv",
+    "report": "node scripts/generate-report.js",
     "deps:check": "depcheck --skip-missing true",
-    "ci:quality": "npm run lint:unused && npm run deps:check",
-    "prune:report": "tsx scripts/prune-report.ts",
-    "prune:report:apply": "tsx scripts/prune-report.ts --apply",
-    "smoke:report:xlsx": "tsx scripts/generate-report.ts --format=xlsx --from=2025-01-01 --to=2025-12-31",
+    "smoke:report:xlsx": "node scripts/generate-report.js --format=xlsx --from=2025-01-01 --to=2025-12-31",
     "smoke:report:api": "node scripts/smoke-report-api.js",
-    "report:env:check": "tsx -e \"import('./src/config/env.ts').then(()=>console.log('[ENV] OK'))\"",
+    "report:env:check": "node -e \"import('./src/config/env.js').then(()=>console.log('[ENV] OK'))\"",
     "server:env:check": "node -e \"import('./src/config/env.js').then(()=>console.log('[ENV] OK'))\"",
     "test:mailer": "node scripts/test-mailer.js",
     "smoke:pairs:plate": "node scripts/smoke-pairs-plate.js"
@@ -68,15 +63,7 @@
     "yargs": "^17.7.2"
   },
   "devDependencies": {
-    "@types/node": "^20.10.0",
-    "@types/yargs": "^17.0.32",
-    "@typescript-eslint/parser": "^6.21.0",
     "depcheck": "^1.4.7",
-    "eslint": "^8.56.0",
-    "eslint-plugin-unused-imports": "^3.0.0",
-    "supertest": "^7.1.4",
-    "ts-prune": "^0.10.3",
-    "tsx": "^4.19.2",
-    "typescript": "^5.3.3"
+    "supertest": "^7.1.4"
   }
 }

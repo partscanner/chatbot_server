@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+/**
+ * Report Generation CLI (JavaScript)
+ *
+ * Generates operational reports in JSON or Excel format.
+ *
+ * Usage:
+ *   node scripts/generate-report.js --format=xlsx --from=2025-01-01 --to=2025-12-31
+ *   node scripts/generate-report.js --format=json
+ *   node scripts/generate-report.js --mock --format=xlsx
+ */
+
+import 'dotenv/config';
+import { resolve, join } from 'path';
+import yargs from 'yargs';
+import { hideBin } from 'yargs/helpers';
+import mongoose from 'mongoose';
+import { gatherAllMetrics as gatherRealMetrics } from '../src/reports/repository.js';
+import { writeExcelReport } from '../src/reports/excelReport.js';
+import { writeCsvExports } from '../src/reports/csvExport.js';
+import {
+  reportFileName,
+  reportOutDir,
+  ensureReportsDir,
+} from '../src/reports/paths.js';
+
+const LOG_PREFIX = '[REPORT]';
+
+/**
+ * Connect to MongoDB
+ */
+async function connectMongo() {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    throw new Error('MONGODB_URI environment variable is required');
+  }
+  await mongoose.connect(uri);
+  console.error(`${LOG_PREFIX} DB Connected`);
+}
+
+/**
+ * Generate mock metrics for testing
+ */
+function generateMockMetrics(params = {}) {
+  const { limit = 2000 } = params;
+
+  // Generate mock vehicle-part pairs
+  const makes = ['Toyota', 'Honda', 'Hyundai', 'Kia', 'Mazda', 'Nissan'];
+  const models = ['Corolla', 'Civic', 'Elantra', 'Sportage', 'CX-5', 'Altima'];
+  const parts = ['פנס קדמי', 'פגוש אחורי', 'מראה צד', 'דלת קדמית', 'מנוע'];
+
+  const pairsCount = Math.min(limit, Math.floor(300 + Math.random() * 500));
+  const vehiclePartPairs = [];
+
+  for (let i = 0; i < pairsCount; i++) {
+    const make = makes[Math.floor(Math.random() * makes.length)];
+    const model = models[Math.floor(Math.random() * models.length)];
+    const part = parts[Math.floor(Math.random() * parts.length)];
+    const year = 2010 + Math.floor(Math.random() * 15);
+    const plate = String(1000000 + Math.floor(Math.random() * 9000000));
+
+    vehiclePartPairs.push({
+      createdAt: new Date(Date.now() - Math.random() * 60 * 24 * 60 * 60 * 1000),
+      plate,
+      vehicleMake: make,
+      vehicleModel: model,
+      year,
+      partDescription: part,
+    });
+  }
+
+  // Sort by createdAt descending
+  vehiclePartPairs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+  const distinctUsers = Math.floor(120 + Math.random() * 130);
+  const handoffRatio = 0.4 + Math.random() * 0.25;
+  const repeatRatio = 0.2 + Math.random() * 0.15;
+  const wonRatio = 0.1 + Math.random() * 0.1;
+
+  return {
+    distinctUsersWhoWrote: distinctUsers,
+    reachedHumanHandoff: Math.floor(distinctUsers * handoffRatio),
+    usersWithMoreThanOneInbound: Math.floor(distinctUsers * repeatRatio),
+    usersWon: Math.floor(distinctUsers * handoffRatio * wonRatio),
+    vehiclePartPairs,
+  };
+}
+
+async function main() {
+  const argv = await yargs(hideBin(process.argv))
+    .option('from', {
+      type: 'string',
+      description: 'Start date (YYYY-MM-DD)',
+    })
+    .option('to', {
+      type: 'string',
+      description: 'End date (YYYY-MM-DD)',
+    })
+    .option('dry', {
+      type: 'boolean',
+      default: false,
+      description: 'Dry run - connect but skip report generation',
+    })
+    .option('dateField', {
+      type: 'string',
+      choices: ['createdAt', 'updatedAt'],
+      default: 'updatedAt',
+      description: 'Date field to use for "won" status filtering',
+    })
+    .option('format', {
+      type: 'string',
+      choices: ['json', 'xlsx'],
+      default: 'json',
+      description: 'Output format: json or xlsx',
+    })
+    .option('out', {
+      type: 'string',
+      description: 'Output file path (for xlsx format)',
+    })
+    .option('pairsLimit', {
+      type: 'number',
+      default: 2000,
+      description: 'Maximum number of vehicle-part pairs to include',
+    })
+    .option('mock', {
+      type: 'boolean',
+      default: false,
+      description: 'Use mock data instead of real database',
+    })
+    .option('csv', {
+      type: 'boolean',
+      default: false,
+      description: 'Also export CSV files (kpis.csv, vehicle_part_pairs.csv)',
+    })
+    .option('csvDir', {
+      type: 'string',
+      default: './reports/csv',
+      description: 'Directory for CSV exports',
+    })
+    .help()
+    .alias('help', 'h')
+    .parseAsync();
+
+  const { from, to, dry, dateField, format, out, pairsLimit, mock, csv, csvDir } = argv;
+
+  // Log received range (to stderr to not pollute JSON output)
+  if (from || to) {
+    console.error(`${LOG_PREFIX} Date range: ${from ?? '(start)'} → ${to ?? '(end)'}`);
+  } else {
+    console.error(`${LOG_PREFIX} No date range specified`);
+  }
+
+  // Mock mode or real DB
+  let metrics;
+  if (mock) {
+    console.error(`${LOG_PREFIX} Using mock data`);
+    metrics = generateMockMetrics({ limit: pairsLimit });
+  } else {
+    // Connect to MongoDB
+    await connectMongo();
+
+    // Dry run check
+    if (dry) {
+      console.error(`${LOG_PREFIX} DRY RUN OK`);
+      await mongoose.disconnect();
+      process.exit(0);
+    }
+
+    // Gather all metrics from real DB
+    metrics = await gatherRealMetrics({ from, to, dateField });
+
+    // Apply pairs limit
+    if (metrics.vehiclePartPairs.length > pairsLimit) {
+      metrics.vehiclePartPairs = metrics.vehiclePartPairs.slice(0, pairsLimit);
+    }
+  }
+
+  // Ensure reports directory exists
+  await ensureReportsDir();
+
+  // CSV export if requested
+  if (csv) {
+    const csvAbsDir = resolve(csvDir);
+    const { kpisPath, pairsPath } = await writeCsvExports(
+      {
+        distinctUsersWhoWrote: metrics.distinctUsersWhoWrote,
+        reachedHumanHandoff: metrics.reachedHumanHandoff,
+        usersWithMoreThanOneInbound: metrics.usersWithMoreThanOneInbound,
+        usersWon: metrics.usersWon,
+        vehiclePartPairs: metrics.vehiclePartPairs,
+      },
+      csvAbsDir
+    );
+    console.error(`${LOG_PREFIX} CSV written: ${kpisPath}`);
+    console.error(`${LOG_PREFIX} CSV written: ${pairsPath}`);
+  }
+
+  // Output based on format
+  if (format === 'xlsx') {
+    // Use provided path or generate default
+    const outPath = out ?? join(reportOutDir(), reportFileName());
+    const absolutePath = resolve(outPath);
+
+    // Write Excel report
+    await writeExcelReport(
+      {
+        range: { from, to },
+        metrics: {
+          distinctUsersWhoWrote: metrics.distinctUsersWhoWrote,
+          reachedHumanHandoff: metrics.reachedHumanHandoff,
+          usersWithMoreThanOneInbound: metrics.usersWithMoreThanOneInbound,
+          vehiclePartPairs: metrics.vehiclePartPairs,
+          usersWon: metrics.usersWon,
+        },
+        meta: { generatedAt: new Date() },
+      },
+      absolutePath
+    );
+
+    console.error(`${LOG_PREFIX} Excel written: ${absolutePath}`);
+  } else {
+    // JSON output (default)
+    const output = {
+      ok: true,
+      metrics: {
+        distinctUsersWhoWrote: metrics.distinctUsersWhoWrote,
+        reachedHumanHandoff: metrics.reachedHumanHandoff,
+        usersWithMoreThanOneInbound: metrics.usersWithMoreThanOneInbound,
+        vehiclePartPairs: metrics.vehiclePartPairs,
+        usersWon: metrics.usersWon,
+      },
+    };
+
+    console.log(JSON.stringify(output, null, 2));
+  }
+
+  // Disconnect if connected
+  if (!mock && mongoose.connection.readyState === 1) {
+    await mongoose.disconnect();
+  }
+}
+
+main().catch((err) => {
+  console.error(`${LOG_PREFIX} Error: ${err.message}`);
+  process.exitCode = 1;
+});
+
