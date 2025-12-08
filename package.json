@@ -16,7 +16,13 @@
     "report:json": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31",
     "report:excel": "tsx scripts/generate-report.ts --format=xlsx --from=2025-01-01 --to=2025-12-31",
     "report:excel:now": "tsx scripts/generate-report.ts --format=xlsx",
-    "report": "tsx scripts/generate-report.ts"
+    "report": "tsx scripts/generate-report.ts",
+    "lint": "eslint src/**/*.ts scripts/**/*.ts --max-warnings 0",
+    "lint:unused": "ts-prune -p tsconfig.json --ignore \"src/reports/**/__mocks__/**|src/**/index.ts\"",
+    "deps:check": "depcheck --skip-missing true",
+    "ci:quality": "npm run lint:unused && npm run deps:check",
+    "prune:report": "tsx scripts/prune-report.ts",
+    "prune:report:apply": "tsx scripts/prune-report.ts --apply"
   },
   "repository": {
     "type": "git",
@@ -53,7 +59,15 @@
     "yargs": "^17.7.2"
   },
   "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/yargs": "^17.0.32",
+    "@typescript-eslint/parser": "^6.21.0",
+    "depcheck": "^1.4.7",
+    "eslint": "^8.56.0",
+    "eslint-plugin-unused-imports": "^3.0.0",
     "supertest": "^7.1.4",
-    "tsx": "^4.19.2"
+    "ts-prune": "^0.10.3",
+    "tsx": "^4.19.2",
+    "typescript": "^5.3.3"
   }
 }

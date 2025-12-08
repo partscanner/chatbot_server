@@ -1,0 +1,24 @@
+{
+  "description": "Files that MUST NOT be deleted even if heuristically unused (dynamic imports or runtime references)",
+  "keep": [
+    "src/reports/repository.ts",
+    "src/reports/excelReport.ts",
+    "src/reports/format.ts",
+    "src/reports/paths.ts",
+    "src/reports/runner.ts",
+    "src/reports/mailer.ts",
+    "src/utils/dates.ts",
+    "src/db/conn.ts",
+    "scripts/generate-report.ts",
+    "src/reports/models/index.ts",
+    "src/reports/models/User.ts",
+    "src/reports/models/Conversation.ts",
+    "src/reports/models/ConversationMessage.ts",
+    "src/reports/models/PartRequest.ts",
+    "src/reports/models/Message.ts"
+  ],
+  "notes": {
+    "Message.ts": "Legacy fallback model - intentionally preserved for backward compatibility with older data"
+  }
+}
+
