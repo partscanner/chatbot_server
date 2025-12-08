@@ -2,8 +2,8 @@ import express from 'express';
 import { createReadStream, statSync, readdirSync } from 'fs';
 import { join, resolve } from 'path';
 import { adminAuth } from '../middleware/adminAuth.js';
-import { runReport } from '../reports/runner.ts';
-import { reportOutDir, ensureReportsDir, isValidReportFileName } from '../reports/paths.ts';
+import { runReport } from '../reports/runner.js';
+import { reportOutDir, ensureReportsDir, isValidReportFileName } from '../reports/paths.js';
 
 const router = express.Router();
 const LOG_PREFIX = '[ReportAdmin]';
