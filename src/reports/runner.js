@@ -1,6 +1,7 @@
 import { resolve, join } from 'path';
 import { gatherAllMetrics } from './repository.js';
 import { writeExcelReport } from './excelReport.js';
+import { writeCsvExports } from './csvExport.js';
 import {
   reportFileName,
   reportOutDir,
@@ -17,59 +18,107 @@ const LOG_PREFIX = '[ReportRunner]';
  * @param {string} [options.from] - Start date (YYYY-MM-DD)
  * @param {string} [options.to] - End date (YYYY-MM-DD)
  * @param {'createdAt'|'updatedAt'} [options.dateField='updatedAt'] - Date field for won filtering
- * @param {boolean} [options.sendEmail=true] - Whether to send email if configured
- * @returns {Promise<{success: boolean, filePath: string, fileName: string, emailSent?: boolean}>}
+ * @param {number} [options.pairsLimit=2000] - Maximum vehicle-part pairs
+ * @param {'xlsx'|'json'} [options.format='xlsx'] - Output format
+ * @param {boolean} [options.csv=false] - Also export CSV
+ * @param {string} [options.csvDir='./reports/csv'] - CSV output directory
+ * @param {boolean} [options.sendEmail=true] - Send email if configured
+ * @returns {Promise<Object>}
  */
 export async function runReport(options = {}) {
-  const { from, to, dateField = 'updatedAt', sendEmail = true } = options;
+  const {
+    from,
+    to,
+    dateField = 'updatedAt',
+    pairsLimit = 2000,
+    format = 'xlsx',
+    csv = false,
+    csvDir = './reports/csv',
+    sendEmail = true,
+  } = options;
 
-  console.log(`${LOG_PREFIX} Starting report generation`);
+  console.log(`${LOG_PREFIX} Starting report generation (format=${format})`);
 
   // Ensure output directory
   await ensureReportsDir();
 
-  // Generate file path
-  const fileName = reportFileName();
-  const filePath = resolve(join(reportOutDir(), fileName));
-
   // Gather metrics
   const metrics = await gatherAllMetrics({ from, to, dateField });
 
-  // Write Excel
-  await writeExcelReport(
-    {
-      range: { from, to },
-      metrics: {
+  // Apply pairs limit
+  if (metrics.vehiclePartPairs.length > pairsLimit) {
+    metrics.vehiclePartPairs = metrics.vehiclePartPairs.slice(0, pairsLimit);
+  }
+
+  const result = {
+    success: true,
+  };
+
+  // CSV exports if requested
+  if (csv) {
+    const { kpisPath, pairsPath } = await writeCsvExports(
+      {
         distinctUsersWhoWrote: metrics.distinctUsersWhoWrote,
         reachedHumanHandoff: metrics.reachedHumanHandoff,
         usersWithMoreThanOneInbound: metrics.usersWithMoreThanOneInbound,
-        vehiclePartPairs: metrics.vehiclePartPairs,
         usersWon: metrics.usersWon,
+        vehiclePartPairs: metrics.vehiclePartPairs,
       },
-      meta: { generatedAt: new Date() },
-    },
-    filePath
-  );
-
-  console.log(`${LOG_PREFIX} Report written: ${filePath}`);
-
-  // Send email if configured and requested
-  let emailSent = false;
-  if (sendEmail && isEmailConfigured()) {
-    const recipient = process.env.REPORT_EMAIL_TO;
-    const subject = buildReportSubject(from, to);
-    emailSent = await sendReportEmail({
-      to: recipient,
-      subject,
-      attachmentPath: filePath,
-    });
+      resolve(csvDir)
+    );
+    result.csvPaths = { kpis: kpisPath, pairs: pairsPath };
+    console.log(`${LOG_PREFIX} CSV written: ${kpisPath}, ${pairsPath}`);
   }
 
-  return {
-    success: true,
-    filePath,
-    fileName,
-    emailSent,
-  };
-}
+  // Format-specific output
+  if (format === 'json') {
+    // Return JSON data directly
+    result.data = {
+      distinctUsersWhoWrote: metrics.distinctUsersWhoWrote,
+      reachedHumanHandoff: metrics.reachedHumanHandoff,
+      usersWithMoreThanOneInbound: metrics.usersWithMoreThanOneInbound,
+      usersWon: metrics.usersWon,
+      vehiclePartPairs: metrics.vehiclePartPairs,
+    };
+    console.log(`${LOG_PREFIX} JSON data prepared`);
+  } else {
+    // Generate file path for Excel
+    const fileName = reportFileName();
+    const filePath = resolve(join(reportOutDir(), fileName));
 
+    // Write Excel
+    await writeExcelReport(
+      {
+        range: { from, to },
+        metrics: {
+          distinctUsersWhoWrote: metrics.distinctUsersWhoWrote,
+          reachedHumanHandoff: metrics.reachedHumanHandoff,
+          usersWithMoreThanOneInbound: metrics.usersWithMoreThanOneInbound,
+          vehiclePartPairs: metrics.vehiclePartPairs,
+          usersWon: metrics.usersWon,
+        },
+        meta: { generatedAt: new Date() },
+      },
+      filePath
+    );
+
+    result.filePath = filePath;
+    result.fileName = fileName;
+    console.log(`${LOG_PREFIX} Excel written: ${filePath}`);
+
+    // Send email if configured and requested (only for xlsx)
+    if (sendEmail && isEmailConfigured()) {
+      const recipient = process.env.REPORT_EMAIL_TO;
+      const subject = buildReportSubject(from, to);
+      result.emailSent = await sendReportEmail({
+        to: recipient,
+        subject,
+        attachmentPath: filePath,
+      });
+    } else {
+      result.emailSent = false;
+    }
+  }
+
+  return result;
+}

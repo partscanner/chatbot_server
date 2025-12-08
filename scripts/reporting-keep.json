@@ -9,6 +9,8 @@
     "src/reports/mailer.ts",
     "src/reports/mockRepository.ts",
     "src/reports/csvExport.ts",
+    "src/middleware/rateLimit.ts",
+    "src/routes/admin.reports.routes.js",
     "src/utils/dates.ts",
     "src/db/conn.ts",
     "scripts/generate-report.ts",
@@ -22,6 +24,8 @@
   "notes": {
     "Message.ts": "Legacy fallback model - intentionally preserved for backward compatibility with older data",
     "mockRepository.ts": "Mock data generator for demo/testing without database connection",
-    "csvExport.ts": "CSV export functionality for KPIs and vehicle-part pairs"
+    "csvExport.ts": "CSV export functionality for KPIs and vehicle-part pairs",
+    "rateLimit.ts": "Rate limiting middleware for admin API endpoints",
+    "admin.reports.routes.js": "Express routes for admin report API"
   }
 }
