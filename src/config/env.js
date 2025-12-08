@@ -70,6 +70,14 @@ export const env = cleanEnv(process.env, {
     default: false,
     desc: 'When true, skip SMTP but log what would be sent',
   }),
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Optional - Data enrichment
+  // ─────────────────────────────────────────────────────────────────────────────
+  PR_LOOKUP_CONV: bool({
+    default: false,
+    desc: 'When true, lookup Conversation for plate if not in PartRequest',
+  }),
 });
 
 /**
