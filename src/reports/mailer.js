@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import { readFile } from 'fs/promises';
 import { basename } from 'path';
 
-const LOG_PREFIX = '[ReportMailer]';
+const LOG_PREFIX = '[MAILER]';
 
 /**
  * Check if email delivery is configured.
@@ -16,6 +16,15 @@ export function isEmailConfigured() {
     process.env.SMTP_USER &&
     process.env.SMTP_PASS
   );
+}
+
+/**
+ * Check if dry-run mode is enabled.
+ * @returns {boolean}
+ */
+export function isDryRunEnabled() {
+  const val = process.env.MAILER_DRY;
+  return val === 'true' || val === '1';
 }
 
 /**
@@ -36,17 +45,28 @@ function createTransporter() {
 
 /**
  * Send report email with Excel attachment.
- * Returns true on success, false on failure (logs warning, does not throw).
+ * Returns result object with emailSent and dryRun flags.
  * @param {Object} options
  * @param {string} options.to - Recipient email
  * @param {string} options.subject - Email subject
  * @param {string} options.attachmentPath - Path to attachment
- * @returns {Promise<boolean>}
+ * @returns {Promise<{emailSent: boolean, dryRun: boolean, recipient?: string, error?: string}>}
  */
 export async function sendReportEmail(options) {
+  const recipient = options.to || process.env.REPORT_EMAIL_TO || '';
+
+  // Check if email is configured
   if (!isEmailConfigured()) {
-    console.warn(`${LOG_PREFIX} Email not configured, skipping`);
-    return false;
+    console.log(`${LOG_PREFIX} Email not configured, skipping`);
+    return { emailSent: false, dryRun: false };
+  }
+
+  // Check for dry-run mode
+  if (isDryRunEnabled()) {
+    console.log(`${LOG_PREFIX} DRY RUN: would send to ${recipient}`);
+    console.log(`${LOG_PREFIX} DRY RUN: subject: ${options.subject}`);
+    console.log(`${LOG_PREFIX} DRY RUN: attachment: ${options.attachmentPath}`);
+    return { emailSent: false, dryRun: true, recipient };
   }
 
   try {
@@ -56,7 +76,7 @@ export async function sendReportEmail(options) {
 
     const mailOptions = {
       from: process.env.SMTP_USER,
-      to: options.to,
+      to: recipient,
       subject: options.subject,
       text: `Please find the attached WhatsApp Parts Bot Operational Report.\n\nGenerated automatically.`,
       attachments: [
@@ -70,11 +90,12 @@ export async function sendReportEmail(options) {
     };
 
     await transporter.sendMail(mailOptions);
-    console.log(`${LOG_PREFIX} Email sent to ${options.to}`);
-    return true;
+    console.log(`${LOG_PREFIX} Email sent to ${recipient}`);
+    return { emailSent: true, dryRun: false, recipient };
   } catch (err) {
-    console.warn(`${LOG_PREFIX} Failed to send email: ${err.message}`);
-    return false;
+    const errorMsg = err.message;
+    console.warn(`${LOG_PREFIX} Failed to send email: ${errorMsg}`);
+    return { emailSent: false, dryRun: false, recipient, error: errorMsg };
   }
 }
 
@@ -88,4 +109,3 @@ export function buildReportSubject(from, to) {
   const range = from || to ? `${from ?? 'start'} → ${to ?? 'end'}` : 'All time';
   return `WhatsApp Parts Bot – Operational Report (${range})`;
 }
-
