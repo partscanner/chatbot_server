@@ -11,7 +11,9 @@
     "test:whatsapp": "node --test src/__tests__/whatsapp.*.test.js src/__tests__/webhookParser.test.js",
     "test:e2e:send": "node test-scripts/send-test-message.js",
     "test:e2e:webhook": "node test-scripts/simulate-webhook.js",
-    "seed:agent": "node scripts/seed-agent.js"
+    "seed:agent": "node scripts/seed-agent.js",
+    "report:dev": "tsx scripts/generate-report.ts --from=2025-01-01 --to=2025-12-31 --dry",
+    "report": "tsx scripts/generate-report.ts"
   },
   "repository": {
     "type": "git",
@@ -35,16 +37,20 @@
   "dependencies": {
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
+    "dayjs": "^1.11.13",
     "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
     "express": "^5.1.0",
     "express-rate-limit": "^8.2.1",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.19.4",
     "nodemailer": "^7.0.10",
     "socket.io": "^4.8.1",
-    "twilio": "^5.3.7"
+    "twilio": "^5.3.7",
+    "yargs": "^17.7.2"
   },
   "devDependencies": {
-    "supertest": "^7.1.4"
+    "supertest": "^7.1.4",
+    "tsx": "^4.19.2"
   }
 }
