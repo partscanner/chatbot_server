@@ -2,22 +2,26 @@ import { mkdir, readdir, stat } from 'fs/promises';
 import { join, resolve } from 'path';
 import dayjs from 'dayjs';
 
+const LOG_PREFIX = '[PATHS]';
+
 /**
- * Generate report filename with timestamp.
- * @param {Date} ts - Timestamp to use (defaults to now)
- * @returns {string} Filename
+ * Custom error for path-related issues
  */
-export function reportFileName(ts = new Date()) {
-  const timestamp = dayjs(ts).format('YYYYMMDD-HHmm');
-  return `whatsapp-report-${timestamp}.xlsx`;
+export class PathError extends Error {
+  constructor(message, context) {
+    super(message);
+    this.name = 'PathError';
+    this.context = context;
+  }
 }
 
 /**
- * Get the reports output directory path.
+ * Get the reports output directory from environment.
+ * Defaults to './reports' if not set.
  * @returns {string} Directory path
  */
 export function reportOutDir() {
-  return './reports';
+  return process.env.REPORTS_DIR || './reports';
 }
 
 /**
@@ -29,11 +33,82 @@ export function reportsDir() {
 }
 
 /**
- * Ensure the reports directory exists.
+ * Generate report filename with timestamp.
+ * @param {Date} ts - Timestamp to use (defaults to now)
+ * @returns {string} Filename
+ */
+export function reportFileName(ts = new Date()) {
+  const timestamp = dayjs(ts).format('YYYYMMDD-HHmm');
+  return `whatsapp-report-${timestamp}.xlsx`;
+}
+
+/**
+ * Alias for reportFileName for consistency.
+ * @param {Date} [ts] - Timestamp to use
+ * @returns {string} Filename
+ */
+export function buildReportName(ts) {
+  return reportFileName(ts);
+}
+
+/**
+ * Sanitize filename to prevent path traversal and invalid characters.
+ * Only allows alphanumeric, dots, underscores, and hyphens.
+ * @param {string} name - Filename to sanitize
+ * @returns {string} Sanitized filename
+ * @throws {PathError} if filename contains invalid characters
+ */
+export function sanitizeFilename(name) {
+  // Remove any path separators
+  let sanitized = name.replace(/[\\/]/g, '');
+  
+  // Remove any parent directory references
+  sanitized = sanitized.replace(/\.\./g, '');
+  
+  // Only allow safe characters
+  if (!/^[\w.\-]+$/i.test(sanitized)) {
+    throw new PathError('Invalid filename: contains disallowed characters', { 
+      original: name, 
+      sanitized 
+    });
+  }
+  
+  return sanitized;
+}
+
+/**
+ * Validate filename to prevent path traversal.
+ * Only allows alphanumeric, dots, underscores, and hyphens.
+ * @param {string} name - Filename to validate
+ * @returns {boolean} True if valid
+ */
+export function isValidReportFileName(name) {
+  return (
+    /^[a-zA-Z0-9._-]+\.xlsx$/.test(name) &&
+    !name.includes('..') &&
+    !name.includes('/') &&
+    !name.includes('\\')
+  );
+}
+
+/**
+ * Ensure the reports directory exists with race-safe logic.
  * @returns {Promise<void>}
  */
 export async function ensureReportsDir() {
-  await mkdir(reportOutDir(), { recursive: true });
+  const dir = reportOutDir();
+  try {
+    await mkdir(dir, { recursive: true });
+    console.log(`${LOG_PREFIX} Ensured directory: ${resolve(dir)}`);
+  } catch (err) {
+    // EEXIST is fine (race condition), rethrow others
+    if (err.code !== 'EEXIST') {
+      throw new PathError(`Failed to create reports directory: ${dir}`, { 
+        error: err.message,
+        dir 
+      });
+    }
+  }
 }
 
 /**
@@ -52,21 +127,6 @@ export function reportFullPath(fileName) {
  */
 export function resolveReportPath(name) {
   return resolve(join(reportOutDir(), name));
-}
-
-/**
- * Validate filename to prevent path traversal.
- * Only allows alphanumeric, dots, underscores, and hyphens.
- * @param {string} name - Filename to validate
- * @returns {boolean} True if valid
- */
-export function isValidReportFileName(name) {
-  return (
-    /^[a-zA-Z0-9._-]+\.xlsx$/.test(name) &&
-    !name.includes('..') &&
-    !name.includes('/') &&
-    !name.includes('\\')
-  );
 }
 
 /**

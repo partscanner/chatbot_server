@@ -2,10 +2,37 @@ import { mkdir, readdir, stat } from 'fs/promises';
 import { join, resolve } from 'path';
 import dayjs from 'dayjs';
 
+const LOG_PREFIX = '[PATHS]';
+
 export interface ReportFileInfo {
   name: string;
   size: number;
   mtime: Date;
+}
+
+/**
+ * Custom error for path-related issues
+ */
+export class PathError extends Error {
+  constructor(message: string, public readonly context?: Record<string, unknown>) {
+    super(message);
+    this.name = 'PathError';
+  }
+}
+
+/**
+ * Get the reports output directory from environment.
+ * Defaults to './reports' if not set.
+ */
+export function reportOutDir(): string {
+  return process.env.REPORTS_DIR || './reports';
+}
+
+/**
+ * Alias for reportOutDir (consistency).
+ */
+export function reportsDir(): string {
+  return reportOutDir();
 }
 
 /**
@@ -17,38 +44,33 @@ export function reportFileName(ts: Date = new Date()): string {
 }
 
 /**
- * Get the reports output directory path.
+ * Alias for reportFileName for consistency.
  */
-export function reportOutDir(): string {
-  return './reports';
+export function buildReportName(ts?: Date): string {
+  return reportFileName(ts);
 }
 
 /**
- * Alias for reportOutDir (consistency).
+ * Sanitize filename to prevent path traversal and invalid characters.
+ * Only allows alphanumeric, dots, underscores, and hyphens.
+ * @throws {PathError} if filename contains invalid characters
  */
-export function reportsDir(): string {
-  return reportOutDir();
-}
-
-/**
- * Ensure the reports directory exists.
- */
-export async function ensureReportsDir(): Promise<void> {
-  await mkdir(reportOutDir(), { recursive: true });
-}
-
-/**
- * Get full report path.
- */
-export function reportFullPath(fileName?: string): string {
-  return join(reportOutDir(), fileName ?? reportFileName());
-}
-
-/**
- * Resolve absolute path for a report file.
- */
-export function resolveReportPath(name: string): string {
-  return resolve(join(reportOutDir(), name));
+export function sanitizeFilename(name: string): string {
+  // Remove any path separators
+  let sanitized = name.replace(/[\\/]/g, '');
+  
+  // Remove any parent directory references
+  sanitized = sanitized.replace(/\.\./g, '');
+  
+  // Only allow safe characters
+  if (!/^[\w.\-]+$/i.test(sanitized)) {
+    throw new PathError('Invalid filename: contains disallowed characters', { 
+      original: name, 
+      sanitized 
+    });
+  }
+  
+  return sanitized;
 }
 
 /**
@@ -63,6 +85,39 @@ export function isValidReportFileName(name: string): boolean {
     !name.includes('/') &&
     !name.includes('\\')
   );
+}
+
+/**
+ * Ensure the reports directory exists with race-safe logic.
+ */
+export async function ensureReportsDir(): Promise<void> {
+  const dir = reportOutDir();
+  try {
+    await mkdir(dir, { recursive: true });
+    console.log(`${LOG_PREFIX} Ensured directory: ${resolve(dir)}`);
+  } catch (err: unknown) {
+    // EEXIST is fine (race condition), rethrow others
+    if (err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw new PathError(`Failed to create reports directory: ${dir}`, { 
+        error: (err as Error).message,
+        dir 
+      });
+    }
+  }
+}
+
+/**
+ * Get full report path.
+ */
+export function reportFullPath(fileName?: string): string {
+  return join(reportOutDir(), fileName ?? reportFileName());
+}
+
+/**
+ * Resolve absolute path for a report file.
+ */
+export function resolveReportPath(name: string): string {
+  return resolve(join(reportOutDir(), name));
 }
 
 /**
