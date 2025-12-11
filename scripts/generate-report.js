@@ -148,6 +148,11 @@ async function main() {
       default: false,
       description: 'Use translation provider for terms not in dictionary (requires TRANSLATE_PROVIDER=google)',
     })
+    .option('strict-i18n', {
+      type: 'boolean',
+      default: false,
+      description: 'Fail with exit code 1 if i18n coverage gates are not met',
+    })
     .help()
     .alias('help', 'h')
     .parseAsync();
@@ -155,6 +160,7 @@ async function main() {
   const { from, to, dry, dateField, format, out, pairsLimit, mock, csv, csvDir } = argv;
   const testingCol = argv['testing-col'];
   const translateMissing = argv['translate-missing'];
+  const strictI18n = argv['strict-i18n'];
 
   // Log received range (to stderr to not pollute JSON output)
   if (from || to) {
@@ -194,9 +200,17 @@ async function main() {
     if (translateMissing) {
       console.error(`${LOG_PREFIX} Provider translation enabled (TRANSLATE_PROVIDER=${process.env.TRANSLATE_PROVIDER || 'none'})`);
     }
-    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs, {
+    const enrichResult = await enrichPairsWithTesting(metrics.vehiclePartPairs, {
       translateMissing,
+      strictI18n,
     });
+    metrics.vehiclePartPairs = enrichResult.pairs;
+
+    // Check coverage gates in strict mode
+    if (strictI18n && !enrichResult.coveragePassed) {
+      console.error(`${LOG_PREFIX} Aborting due to --strict-i18n`);
+      process.exit(1);
+    }
   }
 
   // Ensure reports directory exists

@@ -80,11 +80,11 @@ export const env = cleanEnv(process.env, {
   }),
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // Optional - Translation / i18n (future use)
+  // Optional - Translation / i18n
   // ─────────────────────────────────────────────────────────────────────────────
   TRANSLATE_PROVIDER: str({
     default: 'none',
-    desc: 'Translation provider: none, google (future)',
+    desc: 'Translation provider: none, google',
   }),
 
   GOOGLE_API_KEY: str({
@@ -95,6 +95,24 @@ export const env = cleanEnv(process.env, {
   TRANSLATE_CACHE: bool({
     default: true,
     desc: 'Cache translation results in dictionary files',
+  }),
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Optional - i18n Coverage Gates
+  // ─────────────────────────────────────────────────────────────────────────────
+  I18N_MIN_DICT_HIT_RATE: str({
+    default: '0.50',
+    desc: 'Minimum dictionary hit rate (0.0-1.0) for coverage gate',
+  }),
+
+  I18N_MAX_FALLBACK_RATE: str({
+    default: '0.40',
+    desc: 'Maximum fallback rate (0.0-1.0) for coverage gate',
+  }),
+
+  I18N_PROVIDER_MAX_CALLS: str({
+    default: '200',
+    desc: 'Maximum provider API calls per report generation',
   }),
 });
 

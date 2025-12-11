@@ -11,6 +11,7 @@
  * - translateMissing option is enabled
  * - TRANSLATE_PROVIDER is set to 'google'
  * - The text contains Hebrew characters
+ * - Provider call cap has not been reached
  */
 
 import { lookupMake, lookupPart } from './dict.js';
@@ -25,8 +26,44 @@ import { translateHeToEn, isGoogleConfigured } from './providers/google.js';
 
 const LOG_PREFIX = '[TRANSLATOR]';
 
-// Module-level state
+// ─────────────────────────────────────────────────────────────────────────────
+// Configuration
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Get provider max calls limit from environment.
+ * @returns {number}
+ */
+function getProviderMaxCalls() {
+  const val = process.env.I18N_PROVIDER_MAX_CALLS;
+  return val ? parseInt(val, 10) : 200;
+}
+
+/**
+ * Get minimum dictionary hit rate threshold.
+ * @returns {number}
+ */
+export function getMinDictHitRate() {
+  const val = process.env.I18N_MIN_DICT_HIT_RATE;
+  return val ? parseFloat(val) : 0.50;
+}
+
+/**
+ * Get maximum fallback rate threshold.
+ * @returns {number}
+ */
+export function getMaxFallbackRate() {
+  const val = process.env.I18N_MAX_FALLBACK_RATE;
+  return val ? parseFloat(val) : 0.40;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Module State
+// ─────────────────────────────────────────────────────────────────────────────
+
 let _translateMissingEnabled = false;
+let _providerCallCount = 0;
+let _providerCallsCapped = false;
 
 // Translation metrics
 const _metrics = {
@@ -36,6 +73,10 @@ const _metrics = {
   fallbacks: 0,
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Metrics API
+// ─────────────────────────────────────────────────────────────────────────────
+
 /**
  * Reset translation metrics.
  */
@@ -44,6 +85,8 @@ export function resetMetrics() {
   _metrics.cacheHits = 0;
   _metrics.providerHits = 0;
   _metrics.fallbacks = 0;
+  _providerCallCount = 0;
+  _providerCallsCapped = false;
 }
 
 /**
@@ -51,18 +94,104 @@ export function resetMetrics() {
  * @returns {Object}
  */
 export function getMetrics() {
-  return { ..._metrics };
+  const total = _metrics.dictHits + _metrics.cacheHits + _metrics.providerHits + _metrics.fallbacks;
+  const dictHitRate = total > 0 ? _metrics.dictHits / total : 0;
+  const fallbackRate = total > 0 ? _metrics.fallbacks / total : 0;
+
+  return {
+    ..._metrics,
+    total,
+    dictHitRate,
+    fallbackRate,
+    providerCallsCapped: _providerCallsCapped,
+    providerMaxCalls: getProviderMaxCalls(),
+  };
 }
 
 /**
  * Print metrics summary to console.
  */
 export function printMetricsSummary() {
-  const { dictHits, cacheHits, providerHits, fallbacks } = _metrics;
-  const total = dictHits + cacheHits + providerHits + fallbacks;
+  const m = getMetrics();
   
-  console.log(`${LOG_PREFIX} i18n Summary: dictHits=${dictHits}, cacheHits=${cacheHits}, providerHits=${providerHits}, fallbacks=${fallbacks} (total=${total})`);
+  console.log(
+    `${LOG_PREFIX} i18n Summary: dictHits=${m.dictHits}, cacheHits=${m.cacheHits}, ` +
+    `providerHits=${m.providerHits}, fallbacks=${m.fallbacks} (total=${m.total})`
+  );
+  
+  if (_providerCallsCapped) {
+    console.warn(`${LOG_PREFIX} ⚠️ Provider calls capped at ${getProviderMaxCalls()}`);
+  }
 }
+
+/**
+ * Check coverage gates and return validation result.
+ * @returns {{ passed: boolean, warnings: string[], dictHitRate: number, fallbackRate: number }}
+ */
+export function checkCoverageGates() {
+  const m = getMetrics();
+  const minDictHitRate = getMinDictHitRate();
+  const maxFallbackRate = getMaxFallbackRate();
+  
+  const warnings = [];
+  let passed = true;
+  
+  if (m.total > 0) {
+    if (m.dictHitRate < minDictHitRate) {
+      warnings.push(
+        `Dictionary hit rate ${(m.dictHitRate * 100).toFixed(1)}% < ${(minDictHitRate * 100).toFixed(1)}% threshold`
+      );
+      passed = false;
+    }
+    
+    if (m.fallbackRate > maxFallbackRate) {
+      warnings.push(
+        `Fallback rate ${(m.fallbackRate * 100).toFixed(1)}% > ${(maxFallbackRate * 100).toFixed(1)}% threshold`
+      );
+      passed = false;
+    }
+  }
+  
+  return {
+    passed,
+    warnings,
+    dictHitRate: m.dictHitRate,
+    fallbackRate: m.fallbackRate,
+  };
+}
+
+/**
+ * Print coverage gate results and return pass status.
+ * @param {boolean} strict - If true, failures are errors; otherwise warnings
+ * @returns {boolean} True if passed or non-strict
+ */
+export function printCoverageGateResults(strict = false) {
+  const result = checkCoverageGates();
+  
+  if (result.passed) {
+    console.log(`${LOG_PREFIX} ✅ Coverage gates passed (dict=${(result.dictHitRate * 100).toFixed(1)}%, fallback=${(result.fallbackRate * 100).toFixed(1)}%)`);
+    return true;
+  }
+  
+  const prefix = strict ? '❌' : '⚠️';
+  const level = strict ? 'error' : 'warn';
+  
+  for (const warning of result.warnings) {
+    console[level](`${LOG_PREFIX} ${prefix} ${warning}`);
+  }
+  
+  if (strict) {
+    console.error(`${LOG_PREFIX} Coverage gates FAILED (--strict-i18n enabled)`);
+    return false;
+  }
+  
+  console.warn(`${LOG_PREFIX} Coverage gates not met (non-blocking)`);
+  return true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Translation Logic
+// ─────────────────────────────────────────────────────────────────────────────
 
 /**
  * Enable or disable provider-based translation for missing terms.
@@ -82,7 +211,20 @@ export function setTranslateMissing(enabled) {
  * @returns {boolean}
  */
 function canUseProvider() {
-  return _translateMissingEnabled && isGoogleConfigured();
+  if (!_translateMissingEnabled || !isGoogleConfigured()) {
+    return false;
+  }
+  
+  // Check provider call cap
+  if (_providerCallCount >= getProviderMaxCalls()) {
+    if (!_providerCallsCapped) {
+      _providerCallsCapped = true;
+      console.warn(`${LOG_PREFIX} Provider call cap reached (${getProviderMaxCalls()})`);
+    }
+    return false;
+  }
+  
+  return true;
 }
 
 /**
@@ -102,6 +244,7 @@ async function translateWithProvider(text, type) {
   }
 
   try {
+    _providerCallCount++;
     const translated = await translateHeToEn(text);
 
     // Store in cache for future use
@@ -223,5 +366,8 @@ export function getTranslationStatus() {
     providerConfigured: isGoogleConfigured(),
     provider: process.env.TRANSLATE_PROVIDER || 'none',
     cacheEnabled: process.env.TRANSLATE_CACHE !== 'false',
+    providerMaxCalls: getProviderMaxCalls(),
+    minDictHitRate: getMinDictHitRate(),
+    maxFallbackRate: getMaxFallbackRate(),
   };
 }

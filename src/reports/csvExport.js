@@ -97,11 +97,11 @@ export async function writeKpisCsv(data, filePath) {
 export async function writeVehiclePartPairsCsv(pairs, filePath, options = {}) {
   const { includeTestingCol = true } = options;
 
-  // Transform dates to ISO strings
+  // Transform dates to ISO-like format (consistent with Excel)
   const formattedPairs = pairs.map((p) => {
     const row = {
       createdAt: p.createdAt
-        ? dayjs(p.createdAt).format('YYYY-MM-DD HH:mm:ss')
+        ? dayjs(p.createdAt).format('YYYY-MM-DD HH:mm')
         : '',
       plate: p.plate ?? '',
       vehicleMake: p.vehicleMake ?? '',

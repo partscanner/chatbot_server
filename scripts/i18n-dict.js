@@ -246,6 +246,31 @@ async function cmdExport(target, filePath) {
   console.log(`${LOG_PREFIX} Exported ${Object.keys(dict).length} entries to: ${absPath}`);
 }
 
+function hasLeadingTrailingPunctuation(s) {
+  return /^[\p{P}]|[\p{P}]$/u.test(s);
+}
+
+function findDuplicateKeys(dict) {
+  // Find keys that normalize to the same value
+  const normalized = new Map();
+  const duplicates = [];
+
+  for (const key of Object.keys(dict)) {
+    const norm = normalizeKey(key).toLowerCase();
+    if (normalized.has(norm)) {
+      duplicates.push({
+        key1: normalized.get(norm),
+        key2: key,
+        normalized: norm,
+      });
+    } else {
+      normalized.set(norm, key);
+    }
+  }
+
+  return duplicates;
+}
+
 async function cmdAudit(target, sampleSize = 200) {
   const path = getDictPath(target);
   const dict = await loadDict(path);
@@ -257,7 +282,13 @@ async function cmdAudit(target, sampleSize = 200) {
     weirdChars: [],
     emptyValue: [],
     shortValue: [],
+    duplicateKeys: [],
+    leadingTrailingPunct: [],
+    suspiciousMix: [],
   };
+
+  // Check for duplicate keys after normalization
+  issues.duplicateKeys = findDuplicateKeys(dict);
 
   for (const [key, value] of entries) {
     // Check key issues
@@ -266,6 +297,9 @@ async function cmdAudit(target, sampleSize = 200) {
     }
     if (hasMixedScript(key)) {
       issues.mixedScript.push({ type: 'key', key, value });
+    }
+    if (hasLeadingTrailingPunctuation(key)) {
+      issues.leadingTrailingPunct.push({ type: 'key', key, value });
     }
 
     // Check value issues
@@ -279,6 +313,19 @@ async function cmdAudit(target, sampleSize = 200) {
     }
     if (hasWeirdChars(value)) {
       issues.weirdChars.push({ type: 'value', key, value });
+    }
+    if (hasLeadingTrailingPunctuation(value)) {
+      issues.leadingTrailingPunct.push({ type: 'value', key, value });
+    }
+
+    // Suspicious: Hebrew key with Hebrew in value (not translated)
+    if (isHebrew(key) && isHebrew(value)) {
+      issues.suspiciousMix.push({ key, value, reason: 'both Hebrew' });
+    }
+
+    // Suspicious: Latin key with Hebrew in value
+    if (!isHebrew(key) && isLatin(key) && isHebrew(value)) {
+      issues.suspiciousMix.push({ key, value, reason: 'Latin key, Hebrew value' });
     }
   }
 
@@ -295,6 +342,10 @@ async function cmdAudit(target, sampleSize = 200) {
     for (const item of items.slice(0, limit)) {
       if (item.type) {
         console.log(`    [${item.type}] "${item.key}" → "${item.value}"`);
+      } else if (item.key1) {
+        console.log(`    "${item.key1}" ≈ "${item.key2}" (norm: "${item.normalized}")`);
+      } else if (item.reason) {
+        console.log(`    "${item.key}" → "${item.value}" (${item.reason})`);
       } else {
         console.log(`    "${item.key}" → "${item.value}"`);
       }
@@ -305,9 +356,12 @@ async function cmdAudit(target, sampleSize = 200) {
     console.log('');
   };
 
+  printIssues('Duplicate keys (after normalization)', issues.duplicateKeys, 10);
   printIssues('Mixed script (Hebrew+Latin)', issues.mixedScript, 10);
   printIssues('Extra spaces', issues.extraSpaces, 10);
   printIssues('Weird characters', issues.weirdChars, 10);
+  printIssues('Leading/trailing punctuation', issues.leadingTrailingPunct, 10);
+  printIssues('Suspicious mix (likely untranslated)', issues.suspiciousMix, 10);
   printIssues('Empty values', issues.emptyValue, 10);
   printIssues('Short values (<2 chars)', issues.shortValue, 10);
 

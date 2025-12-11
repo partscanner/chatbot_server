@@ -15,6 +15,9 @@ import {
   setTranslateMissing,
   resetMetrics,
   printMetricsSummary,
+  printCoverageGateResults,
+  checkCoverageGates,
+  getMetrics,
 } from './translator.js';
 import { normalizeSpaces, polishTestingValue } from './normalize.js';
 
@@ -66,10 +69,11 @@ export async function buildTestingField(pair) {
  * @param {Array<Object>} pairs - Array of vehicle-part pair objects
  * @param {Object} [options] - Options
  * @param {boolean} [options.translateMissing=false] - Use provider for missing terms
- * @returns {Promise<Array<Object>>} Pairs with added "testing" field
+ * @param {boolean} [options.strictI18n=false] - Fail if coverage gates not met
+ * @returns {Promise<{ pairs: Array<Object>, coveragePassed: boolean }>}
  */
 export async function enrichPairsWithTesting(pairs, options = {}) {
-  const { translateMissing = false } = options;
+  const { translateMissing = false, strictI18n = false } = options;
 
   // Configure translator and reset metrics
   resetMetrics();
@@ -88,5 +92,28 @@ export async function enrichPairsWithTesting(pairs, options = {}) {
   // Print metrics summary
   printMetricsSummary();
 
-  return enriched;
+  // Check and print coverage gate results
+  const coveragePassed = printCoverageGateResults(strictI18n);
+
+  return {
+    pairs: enriched,
+    coveragePassed,
+    metrics: getMetrics(),
+  };
 }
+
+/**
+ * Legacy wrapper for backward compatibility.
+ * Returns just the enriched pairs array.
+ *
+ * @param {Array<Object>} pairs
+ * @param {Object} [options]
+ * @returns {Promise<Array<Object>>}
+ */
+export async function enrichPairsWithTestingLegacy(pairs, options = {}) {
+  const result = await enrichPairsWithTesting(pairs, options);
+  return result.pairs;
+}
+
+// Re-export for convenience
+export { checkCoverageGates, getMetrics };
