@@ -1,10 +1,19 @@
 /**
  * Data enrichment for vehicle-part pairs
  *
- * Adds normalized/translated fields using dictionary lookups only.
+ * Adds normalized/translated fields using:
+ * 1. Dictionary lookups (always)
+ * 2. Cache lookups (if enabled)
+ * 3. Provider translation (if translateMissing enabled)
+ * 4. Fallback normalization
  */
 
-import { translateMake, translatePart, normalizeModel } from './translator.js';
+import {
+  translateMake,
+  translatePart,
+  normalizeModel,
+  setTranslateMissing,
+} from './translator.js';
 import { normalizeSpaces } from './normalize.js';
 
 /**
@@ -52,9 +61,16 @@ export async function buildTestingField(pair) {
  * Enrich an array of vehicle-part pairs with the "testing" field.
  *
  * @param {Array<Object>} pairs - Array of vehicle-part pair objects
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.translateMissing=false] - Use provider for missing terms
  * @returns {Promise<Array<Object>>} Pairs with added "testing" field
  */
-export async function enrichPairsWithTesting(pairs) {
+export async function enrichPairsWithTesting(pairs, options = {}) {
+  const { translateMissing = false } = options;
+
+  // Configure translator
+  setTranslateMissing(translateMissing);
+
   const enriched = [];
 
   for (const pair of pairs) {
@@ -67,4 +83,3 @@ export async function enrichPairsWithTesting(pairs) {
 
   return enriched;
 }
-

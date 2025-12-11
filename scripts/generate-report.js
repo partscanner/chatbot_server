@@ -143,12 +143,18 @@ async function main() {
       default: true,
       description: 'Include Testing column (normalized Make/Model/Year/Part)',
     })
+    .option('translate-missing', {
+      type: 'boolean',
+      default: false,
+      description: 'Use translation provider for terms not in dictionary (requires TRANSLATE_PROVIDER=google)',
+    })
     .help()
     .alias('help', 'h')
     .parseAsync();
 
   const { from, to, dry, dateField, format, out, pairsLimit, mock, csv, csvDir } = argv;
   const testingCol = argv['testing-col'];
+  const translateMissing = argv['translate-missing'];
 
   // Log received range (to stderr to not pollute JSON output)
   if (from || to) {
@@ -185,7 +191,12 @@ async function main() {
   // Enrich pairs with Testing column if enabled
   if (testingCol) {
     console.error(`${LOG_PREFIX} Enriching pairs with Testing column...`);
-    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs);
+    if (translateMissing) {
+      console.error(`${LOG_PREFIX} Provider translation enabled (TRANSLATE_PROVIDER=${process.env.TRANSLATE_PROVIDER || 'none'})`);
+    }
+    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs, {
+      translateMissing,
+    });
   }
 
   // Ensure reports directory exists

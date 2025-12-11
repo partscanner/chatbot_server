@@ -25,6 +25,7 @@ const LOG_PREFIX = '[ReportRunner]';
  * @param {string} [options.csvDir='./reports/csv'] - CSV output directory
  * @param {boolean} [options.sendEmail=true] - Send email if configured
  * @param {boolean} [options.testingCol=true] - Include Testing column
+ * @param {boolean} [options.translateMissing=false] - Use provider for missing terms
  * @returns {Promise<Object>}
  */
 export async function runReport(options = {}) {
@@ -38,6 +39,7 @@ export async function runReport(options = {}) {
     csvDir = './reports/csv',
     sendEmail = true,
     testingCol = true,
+    translateMissing = false,
   } = options;
 
   console.log(`${LOG_PREFIX} Starting report generation (format=${format})`);
@@ -56,7 +58,12 @@ export async function runReport(options = {}) {
   // Enrich pairs with Testing column if enabled
   if (testingCol) {
     console.log(`${LOG_PREFIX} Enriching pairs with Testing column...`);
-    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs);
+    if (translateMissing) {
+      console.log(`${LOG_PREFIX} Provider translation enabled`);
+    }
+    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs, {
+      translateMissing,
+    });
   }
 
   const result = {

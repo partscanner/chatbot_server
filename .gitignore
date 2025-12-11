@@ -43,3 +43,4 @@ temp/
 /reports/
 /reports/**/*.xlsx
 /reports/csv/**
+/reports/.i18n-cache/
