@@ -23,6 +23,7 @@ import {
   reportOutDir,
   ensureReportsDir,
 } from '../src/reports/paths.js';
+import { enrichPairsWithTesting } from '../src/reports/i18n/enrich.js';
 
 const LOG_PREFIX = '[REPORT]';
 
@@ -137,11 +138,17 @@ async function main() {
       default: './reports/csv',
       description: 'Directory for CSV exports',
     })
+    .option('testing-col', {
+      type: 'boolean',
+      default: true,
+      description: 'Include Testing column (normalized Make/Model/Year/Part)',
+    })
     .help()
     .alias('help', 'h')
     .parseAsync();
 
   const { from, to, dry, dateField, format, out, pairsLimit, mock, csv, csvDir } = argv;
+  const testingCol = argv['testing-col'];
 
   // Log received range (to stderr to not pollute JSON output)
   if (from || to) {
@@ -175,6 +182,12 @@ async function main() {
     }
   }
 
+  // Enrich pairs with Testing column if enabled
+  if (testingCol) {
+    console.error(`${LOG_PREFIX} Enriching pairs with Testing column...`);
+    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs);
+  }
+
   // Ensure reports directory exists
   await ensureReportsDir();
 
@@ -189,7 +202,8 @@ async function main() {
         usersWon: metrics.usersWon,
         vehiclePartPairs: metrics.vehiclePartPairs,
       },
-      csvAbsDir
+      csvAbsDir,
+      { includeTestingCol: testingCol }
     );
     console.error(`${LOG_PREFIX} CSV written: ${kpisPath}`);
     console.error(`${LOG_PREFIX} CSV written: ${pairsPath}`);
@@ -213,6 +227,7 @@ async function main() {
           usersWon: metrics.usersWon,
         },
         meta: { generatedAt: new Date() },
+        options: { includeTestingCol: testingCol },
       },
       absolutePath
     );

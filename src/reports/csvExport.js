@@ -90,20 +90,32 @@ export async function writeKpisCsv(data, filePath) {
  * Write vehicle-part pairs CSV file.
  * @param {Array<Object>} pairs - Vehicle-part pairs
  * @param {string} filePath - Output path
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.includeTestingCol=true] - Include testing column
  * @returns {Promise<void>}
  */
-export async function writeVehiclePartPairsCsv(pairs, filePath) {
+export async function writeVehiclePartPairsCsv(pairs, filePath, options = {}) {
+  const { includeTestingCol = true } = options;
+
   // Transform dates to ISO strings
-  const formattedPairs = pairs.map((p) => ({
-    createdAt: p.createdAt
-      ? dayjs(p.createdAt).format('YYYY-MM-DD HH:mm:ss')
-      : '',
-    plate: p.plate ?? '',
-    vehicleMake: p.vehicleMake ?? '',
-    vehicleModel: p.vehicleModel ?? '',
-    year: p.year ?? '',
-    partDescription: p.partDescription ?? '',
-  }));
+  const formattedPairs = pairs.map((p) => {
+    const row = {
+      createdAt: p.createdAt
+        ? dayjs(p.createdAt).format('YYYY-MM-DD HH:mm:ss')
+        : '',
+      plate: p.plate ?? '',
+      vehicleMake: p.vehicleMake ?? '',
+      vehicleModel: p.vehicleModel ?? '',
+      year: p.year ?? '',
+      partDescription: p.partDescription ?? '',
+    };
+
+    if (includeTestingCol) {
+      row.testing = p.testing ?? '';
+    }
+
+    return row;
+  });
 
   const headers = [
     'createdAt',
@@ -113,6 +125,10 @@ export async function writeVehiclePartPairsCsv(pairs, filePath) {
     'year',
     'partDescription',
   ];
+
+  if (includeTestingCol) {
+    headers.push('testing');
+  }
 
   const csv = toCsv(formattedPairs, headers);
 
@@ -125,9 +141,11 @@ export async function writeVehiclePartPairsCsv(pairs, filePath) {
  * Write all CSV exports.
  * @param {Object} metrics - Report metrics
  * @param {string} csvDir - Output directory
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.includeTestingCol=true] - Include testing column in pairs CSV
  * @returns {Promise<{kpisPath: string, pairsPath: string}>}
  */
-export async function writeCsvExports(metrics, csvDir) {
+export async function writeCsvExports(metrics, csvDir, options = {}) {
   const kpisPath = join(csvDir, 'kpis.csv');
   const pairsPath = join(csvDir, 'vehicle_part_pairs.csv');
 
@@ -141,7 +159,7 @@ export async function writeCsvExports(metrics, csvDir) {
       },
       kpisPath
     ),
-    writeVehiclePartPairsCsv(metrics.vehiclePartPairs, pairsPath),
+    writeVehiclePartPairsCsv(metrics.vehiclePartPairs, pairsPath, options),
   ]);
 
   return { kpisPath, pairsPath };

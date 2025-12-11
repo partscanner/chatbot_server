@@ -78,6 +78,24 @@ export const env = cleanEnv(process.env, {
     default: false,
     desc: 'When true, lookup Conversation for plate if not in PartRequest',
   }),
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // Optional - Translation / i18n (future use)
+  // ─────────────────────────────────────────────────────────────────────────────
+  TRANSLATE_PROVIDER: str({
+    default: 'none',
+    desc: 'Translation provider: none, google (future)',
+  }),
+
+  GOOGLE_API_KEY: str({
+    default: '',
+    desc: 'Google Cloud API key for translation (optional)',
+  }),
+
+  TRANSLATE_CACHE: bool({
+    default: true,
+    desc: 'Cache translation results in dictionary files',
+  }),
 });
 
 /**

@@ -213,14 +213,26 @@ function createSummarySheet(workbook, input) {
   sheet.getColumn('E').width = 22;
 }
 
-function createVehiclePartPairsSheet(workbook, pairs) {
+function createVehiclePartPairsSheet(workbook, pairs, options = {}) {
+  const { includeTestingCol = true } = options;
   const sheet = workbook.addWorksheet('Vehicle-Part Pairs');
 
+  // Build headers based on options
   const headers = ['CreatedAt', 'Plate', 'Make', 'Model', 'Year', 'PartDescription'];
+  if (includeTestingCol) {
+    headers.push('Testing');
+  }
+
   const headerRow = sheet.addRow(headers);
   styleHeaderRow(headerRow);
 
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
+
+  // Enable autofilter for all columns
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: headers.length },
+  };
 
   const sortedPairs = [...pairs].sort((a, b) => {
     const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
@@ -235,14 +247,20 @@ function createVehiclePartPairsSheet(workbook, pairs) {
       if (!isNaN(d.getTime())) createdAtValue = d;
     }
 
-    const row = sheet.addRow([
+    const rowData = [
       createdAtValue,
       pair.plate ?? '',
       pair.vehicleMake ?? '',
       pair.vehicleModel ?? '',
       pair.year ?? '',
       pair.partDescription ?? '',
-    ]);
+    ];
+
+    if (includeTestingCol) {
+      rowData.push(pair.testing ?? '');
+    }
+
+    const row = sheet.addRow(rowData);
 
     row.eachCell((cell) => {
       cell.font = FONTS.base;
@@ -255,18 +273,32 @@ function createVehiclePartPairsSheet(workbook, pairs) {
     }
     createdAtCell.alignment = { horizontal: 'left' };
     row.getCell(5).alignment = { horizontal: 'right' };
+
+    // Testing column: enable text wrap
+    if (includeTestingCol) {
+      const testingCell = row.getCell(7);
+      testingCell.alignment = { wrapText: true, vertical: 'top' };
+    }
   });
 
   if (sortedPairs.length > 0) {
     applyZebraStriping(sheet, 2, sortedPairs.length + 1);
   }
 
+  // Auto-fit columns with special handling for Testing
   autoFitColumns(sheet, 10, 42);
+
+  // Set Testing column to fixed width (~50 chars)
+  if (includeTestingCol) {
+    sheet.getColumn(7).width = 50;
+  }
 }
 
 /**
  * Write the Excel report to a file.
  * @param {Object} input - Report input data
+ * @param {Object} [input.options] - Optional settings
+ * @param {boolean} [input.options.includeTestingCol=true] - Include Testing column
  * @param {string} filePath - Output file path
  * @returns {Promise<void>}
  */
@@ -275,8 +307,10 @@ export async function writeExcelReport(input, filePath) {
   workbook.creator = 'WhatsApp Parts Bot';
   workbook.created = new Date();
 
+  const options = input.options ?? {};
+
   createSummarySheet(workbook, input);
-  createVehiclePartPairsSheet(workbook, input.metrics.vehiclePartPairs);
+  createVehiclePartPairsSheet(workbook, input.metrics.vehiclePartPairs, options);
 
   await workbook.xlsx.writeFile(filePath);
 }

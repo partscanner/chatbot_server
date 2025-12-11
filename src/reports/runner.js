@@ -8,6 +8,7 @@ import {
   ensureReportsDir,
 } from './paths.js';
 import { sendReportEmail, buildReportSubject, isEmailConfigured } from './mailer.js';
+import { enrichPairsWithTesting } from './i18n/enrich.js';
 
 const LOG_PREFIX = '[ReportRunner]';
 
@@ -23,6 +24,7 @@ const LOG_PREFIX = '[ReportRunner]';
  * @param {boolean} [options.csv=false] - Also export CSV
  * @param {string} [options.csvDir='./reports/csv'] - CSV output directory
  * @param {boolean} [options.sendEmail=true] - Send email if configured
+ * @param {boolean} [options.testingCol=true] - Include Testing column
  * @returns {Promise<Object>}
  */
 export async function runReport(options = {}) {
@@ -35,6 +37,7 @@ export async function runReport(options = {}) {
     csv = false,
     csvDir = './reports/csv',
     sendEmail = true,
+    testingCol = true,
   } = options;
 
   console.log(`${LOG_PREFIX} Starting report generation (format=${format})`);
@@ -48,6 +51,12 @@ export async function runReport(options = {}) {
   // Apply pairs limit
   if (metrics.vehiclePartPairs.length > pairsLimit) {
     metrics.vehiclePartPairs = metrics.vehiclePartPairs.slice(0, pairsLimit);
+  }
+
+  // Enrich pairs with Testing column if enabled
+  if (testingCol) {
+    console.log(`${LOG_PREFIX} Enriching pairs with Testing column...`);
+    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs);
   }
 
   const result = {
@@ -64,7 +73,8 @@ export async function runReport(options = {}) {
         usersWon: metrics.usersWon,
         vehiclePartPairs: metrics.vehiclePartPairs,
       },
-      resolve(csvDir)
+      resolve(csvDir),
+      { includeTestingCol: testingCol }
     );
     result.csvPaths = { kpis: kpisPath, pairs: pairsPath };
     console.log(`${LOG_PREFIX} CSV written: ${kpisPath}, ${pairsPath}`);
@@ -98,6 +108,7 @@ export async function runReport(options = {}) {
           usersWon: metrics.usersWon,
         },
         meta: { generatedAt: new Date() },
+        options: { includeTestingCol: testingCol },
       },
       filePath
     );
