@@ -26,6 +26,7 @@ const LOG_PREFIX = '[ReportRunner]';
  * @param {boolean} [options.sendEmail=true] - Send email if configured
  * @param {boolean} [options.testingCol=true] - Include Testing column
  * @param {boolean} [options.translateMissing=false] - Use provider for missing terms
+ * @param {boolean} [options.strictI18n=false] - Fail if i18n coverage gates not met
  * @returns {Promise<Object>}
  */
 export async function runReport(options = {}) {
@@ -40,6 +41,7 @@ export async function runReport(options = {}) {
     sendEmail = true,
     testingCol = true,
     translateMissing = false,
+    strictI18n = false,
   } = options;
 
   console.log(`${LOG_PREFIX} Starting report generation (format=${format})`);
@@ -56,14 +58,25 @@ export async function runReport(options = {}) {
   }
 
   // Enrich pairs with Testing column if enabled
+  let i18nCoveragePassed = true;
   if (testingCol) {
     console.log(`${LOG_PREFIX} Enriching pairs with Testing column...`);
     if (translateMissing) {
       console.log(`${LOG_PREFIX} Provider translation enabled`);
     }
-    metrics.vehiclePartPairs = await enrichPairsWithTesting(metrics.vehiclePartPairs, {
+    const enrichResult = await enrichPairsWithTesting(metrics.vehiclePartPairs, {
       translateMissing,
+      strictI18n,
     });
+    metrics.vehiclePartPairs = enrichResult.pairs;
+    i18nCoveragePassed = enrichResult.coveragePassed;
+
+    // Fail if strict mode and coverage gates not met
+    if (strictI18n && !i18nCoveragePassed) {
+      const error = new Error('i18n coverage gates not met (strict mode enabled)');
+      error.code = 'I18N_COVERAGE_FAILED';
+      throw error;
+    }
   }
 
   const result = {

@@ -19,6 +19,10 @@ on:
 
 env:
   NODE_VERSION: '20'
+  # i18n Coverage Gates (can be overridden)
+  I18N_MIN_DICT_HIT_RATE: '0.50'
+  I18N_MAX_FALLBACK_RATE: '0.40'
+  I18N_PROVIDER_MAX_CALLS: '200'
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────────────
@@ -120,6 +124,21 @@ jobs:
           path: reports/*.xlsx
           retention-days: 30
           if-no-files-found: error
+
+      # ─────────────────────────────────────────────────────────────────────────────
+      # Smoke Tests (non-blocking by default)
+      # ─────────────────────────────────────────────────────────────────────────────
+      - name: Smoke test - Excel formulas
+        run: npm run smoke:excel:formulas
+        continue-on-error: true
+
+      - name: Smoke test - i18n coverage
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          I18N_MIN_DICT_HIT_RATE: ${{ env.I18N_MIN_DICT_HIT_RATE }}
+          I18N_MAX_FALLBACK_RATE: ${{ env.I18N_MAX_FALLBACK_RATE }}
+        run: npm run smoke:pairs:testing-coverage
+        continue-on-error: true
 
       - name: Send email (if configured)
         id: email

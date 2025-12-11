@@ -144,6 +144,14 @@ function handleRouteError(err, res) {
 // ============================================================================
 
 /**
+ * Validate boolean parameter.
+ */
+function validateBoolean(val) {
+  if (val === undefined || val === null) return true;
+  return typeof val === 'boolean';
+}
+
+/**
  * POST /admin/reports/run
  * Trigger report generation manually.
  * Body: {
@@ -152,12 +160,25 @@ function handleRouteError(err, res) {
  *   dateField?: 'createdAt' | 'updatedAt',
  *   format?: 'xlsx' | 'json',
  *   pairsLimit?: number (1-5000),
- *   csv?: boolean
+ *   csv?: boolean,
+ *   testingCol?: boolean (default: true),
+ *   translateMissing?: boolean (default: false),
+ *   strictI18n?: boolean (default: false)
  * }
  */
 router.post('/run', adminAuth, reportsRateLimit, async (req, res) => {
   try {
-    const { from, to, dateField, format, pairsLimit, csv } = req.body || {};
+    const {
+      from,
+      to,
+      dateField,
+      format,
+      pairsLimit,
+      csv,
+      testingCol,
+      translateMissing,
+      strictI18n,
+    } = req.body || {};
 
     // Validate inputs
     if (!validateDateString(from)) {
@@ -195,10 +216,37 @@ router.post('/run', adminAuth, reportsRateLimit, async (req, res) => {
       });
     }
 
+    if (!validateBoolean(testingCol)) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Invalid "testingCol". Must be a boolean.',
+      });
+    }
+
+    if (!validateBoolean(translateMissing)) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Invalid "translateMissing". Must be a boolean.',
+      });
+    }
+
+    if (!validateBoolean(strictI18n)) {
+      return res.status(400).json({
+        error: 'Bad Request',
+        message: 'Invalid "strictI18n". Must be a boolean.',
+      });
+    }
+
+    // Resolved values with defaults
+    const resolvedTestingCol = testingCol !== false;
+    const resolvedTranslateMissing = translateMissing === true;
+    const resolvedStrictI18n = strictI18n === true;
+
     console.log(
       `${LOG_PREFIX} Running report: from=${from || 'none'}, to=${to || 'none'}, ` +
         `format=${format || 'xlsx'}, dateField=${dateField || 'updatedAt'}, ` +
-        `pairsLimit=${pairsLimit ?? 2000}`
+        `pairsLimit=${pairsLimit ?? 2000}, testingCol=${resolvedTestingCol}, ` +
+        `translateMissing=${resolvedTranslateMissing}, strictI18n=${resolvedStrictI18n}`
     );
 
     const result = await runReport({
@@ -209,6 +257,9 @@ router.post('/run', adminAuth, reportsRateLimit, async (req, res) => {
       pairsLimit: pairsLimit ?? 2000,
       csv: csv === true,
       sendEmail: true,
+      testingCol: resolvedTestingCol,
+      translateMissing: resolvedTranslateMissing,
+      strictI18n: resolvedStrictI18n,
     });
 
     console.log(`${LOG_PREFIX} Report completed`);
@@ -228,6 +279,14 @@ router.post('/run', adminAuth, reportsRateLimit, async (req, res) => {
       });
     }
   } catch (err) {
+    // Handle i18n coverage failure specifically
+    if (err.code === 'I18N_COVERAGE_FAILED') {
+      return res.status(422).json({
+        error: 'Unprocessable Entity',
+        message: err.message,
+        code: 'I18N_COVERAGE_FAILED',
+      });
+    }
     handleRouteError(err, res);
   }
 });
