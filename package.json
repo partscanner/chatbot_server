@@ -25,7 +25,10 @@
     "report:env:check": "node -e \"import('./src/config/env.js').then(()=>console.log('[ENV] OK'))\"",
     "server:env:check": "node -e \"import('./src/config/env.js').then(()=>console.log('[ENV] OK'))\"",
     "test:mailer": "node scripts/test-mailer.js",
-    "smoke:pairs:plate": "node scripts/smoke-pairs-plate.js"
+    "smoke:pairs:plate": "node scripts/smoke-pairs-plate.js",
+    "smoke:pairs:testing": "node scripts/smoke-pairs-testing.js",
+    "i18n:dict": "node scripts/i18n-dict.js",
+    "i18n:promote": "node scripts/i18n-cache-promote.js"
   },
   "repository": {
     "type": "git",

@@ -13,8 +13,10 @@ import {
   translatePart,
   normalizeModel,
   setTranslateMissing,
+  resetMetrics,
+  printMetricsSummary,
 } from './translator.js';
-import { normalizeSpaces } from './normalize.js';
+import { normalizeSpaces, polishTestingValue } from './normalize.js';
 
 /**
  * Build the "Testing" column value by concatenating normalized fields.
@@ -36,7 +38,7 @@ export async function buildTestingField(pair) {
     if (make) parts.push(make);
   }
 
-  // Normalize model (Hebrew kept as-is, Latin title-cased)
+  // Normalize model (Hebrew kept as-is, Latin title-cased with acronym preservation)
   if (pair.vehicleModel) {
     const model = await normalizeModel(pair.vehicleModel);
     if (model) parts.push(model);
@@ -53,8 +55,9 @@ export async function buildTestingField(pair) {
     if (part) parts.push(part);
   }
 
-  // Join with single space, trim redundancies
-  return normalizeSpaces(parts.join(' '));
+  // Join, normalize spaces, polish (preserve acronyms)
+  const raw = parts.join(' ');
+  return polishTestingValue(raw);
 }
 
 /**
@@ -68,7 +71,8 @@ export async function buildTestingField(pair) {
 export async function enrichPairsWithTesting(pairs, options = {}) {
   const { translateMissing = false } = options;
 
-  // Configure translator
+  // Configure translator and reset metrics
+  resetMetrics();
   setTranslateMissing(translateMissing);
 
   const enriched = [];
@@ -80,6 +84,9 @@ export async function enrichPairsWithTesting(pairs, options = {}) {
       testing,
     });
   }
+
+  // Print metrics summary
+  printMetricsSummary();
 
   return enriched;
 }

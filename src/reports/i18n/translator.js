@@ -25,8 +25,44 @@ import { translateHeToEn, isGoogleConfigured } from './providers/google.js';
 
 const LOG_PREFIX = '[TRANSLATOR]';
 
-// Module-level state for translateMissing option
+// Module-level state
 let _translateMissingEnabled = false;
+
+// Translation metrics
+const _metrics = {
+  dictHits: 0,
+  cacheHits: 0,
+  providerHits: 0,
+  fallbacks: 0,
+};
+
+/**
+ * Reset translation metrics.
+ */
+export function resetMetrics() {
+  _metrics.dictHits = 0;
+  _metrics.cacheHits = 0;
+  _metrics.providerHits = 0;
+  _metrics.fallbacks = 0;
+}
+
+/**
+ * Get current translation metrics.
+ * @returns {Object}
+ */
+export function getMetrics() {
+  return { ..._metrics };
+}
+
+/**
+ * Print metrics summary to console.
+ */
+export function printMetricsSummary() {
+  const { dictHits, cacheHits, providerHits, fallbacks } = _metrics;
+  const total = dictHits + cacheHits + providerHits + fallbacks;
+  
+  console.log(`${LOG_PREFIX} i18n Summary: dictHits=${dictHits}, cacheHits=${cacheHits}, providerHits=${providerHits}, fallbacks=${fallbacks} (total=${total})`);
+}
 
 /**
  * Enable or disable provider-based translation for missing terms.
@@ -37,6 +73,8 @@ export function setTranslateMissing(enabled) {
   if (enabled) {
     console.log(`${LOG_PREFIX} Provider translation enabled for missing terms`);
   }
+  // Reset metrics when changing mode
+  resetMetrics();
 }
 
 /**
@@ -73,6 +111,7 @@ async function translateWithProvider(text, type) {
       } else if (type === 'part') {
         await storePartCache(text, translated);
       }
+      _metrics.providerHits++;
     }
 
     return translated;
@@ -100,12 +139,14 @@ export async function translateMake(raw) {
   // 1. Dictionary lookup
   const dictResult = lookupMake(v);
   if (dictResult.hit) {
+    _metrics.dictHits++;
     return dictResult.value;
   }
 
   // 2. Cache lookup
   const cacheResult = await lookupMakeCache(v);
   if (cacheResult.hit) {
+    _metrics.cacheHits++;
     return cacheResult.value;
   }
 
@@ -116,6 +157,7 @@ export async function translateMake(raw) {
   }
 
   // 4. Fallback: title-case for Latin, passthrough for Hebrew
+  _metrics.fallbacks++;
   return isHebrew(v) ? v : toTitleLatin(v);
 }
 
@@ -134,12 +176,14 @@ export async function translatePart(raw) {
   // 1. Dictionary lookup
   const dictResult = lookupPart(v);
   if (dictResult.hit) {
+    _metrics.dictHits++;
     return dictResult.value;
   }
 
   // 2. Cache lookup
   const cacheResult = await lookupPartCache(v);
   if (cacheResult.hit) {
+    _metrics.cacheHits++;
     return cacheResult.value;
   }
 
@@ -150,6 +194,7 @@ export async function translatePart(raw) {
   }
 
   // 4. Fallback: title-case for Latin, passthrough for Hebrew
+  _metrics.fallbacks++;
   return isHebrew(v) ? v : toTitleLatin(v);
 }
 
