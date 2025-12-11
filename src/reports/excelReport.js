@@ -3,11 +3,6 @@ import ExcelJS from 'exceljs';
 /**
  * Formatting utilities
  */
-function safePercent(numer, denom, decimals = 1) {
-  if (denom === 0) return '—';
-  return ((numer / denom) * 100).toFixed(decimals) + '%';
-}
-
 function formatRange(from, to) {
   if (!from && !to) return 'All time';
   if (!from) return `Until ${to}`;
@@ -32,6 +27,12 @@ const FONTS = {
   italic: { name: 'Calibri', size: 11, italic: true },
   notes: { name: 'Calibri', size: 10, color: { argb: COLORS.notesGray } },
 };
+
+// Date/time format for Excel
+const DATE_FORMAT = 'yyyy-mm-dd hh:mm';
+
+// Percentage format for derived rates
+const PERCENT_FORMAT = '0.0%';
 
 function autoFitColumns(worksheet, minWidth = 10, maxWidth = 42) {
   worksheet.columns.forEach((column) => {
@@ -94,6 +95,20 @@ function applyZebraStriping(worksheet, startRow, endRow) {
   }
 }
 
+/**
+ * KPI Cell Addresses (for formula references)
+ * Row 6: Distinct users who wrote (B6)
+ * Row 7: Reached human handoff (B7)
+ * Row 8: Users who wrote > 1 time (B8)
+ * Row 9: Users in "Won" (B9)
+ */
+const KPI_CELLS = {
+  distinctUsers: 'B6',
+  reachedHandoff: 'B7',
+  repeatWriters: 'B8',
+  usersWon: 'B9',
+};
+
 function createSummarySheet(workbook, input) {
   const sheet = workbook.addWorksheet('Summary');
   const { range, metrics, meta } = input;
@@ -134,6 +149,7 @@ function createSummarySheet(workbook, input) {
   sheet.getCell('A5').font = FONTS.sectionHeader;
   sheet.getRow(5).height = 20;
 
+  // KPI data with numeric values (not strings)
   const kpis = [
     ['Distinct users who wrote', metrics.distinctUsersWhoWrote],
     ['Reached human handoff', metrics.reachedHumanHandoff],
@@ -149,7 +165,8 @@ function createSummarySheet(workbook, input) {
     labelCell.font = FONTS.base;
     labelCell.alignment = { horizontal: 'left' };
     applyThinBorder(labelCell);
-    valueCell.value = value;
+    // Ensure value is numeric (convert to number if needed)
+    valueCell.value = typeof value === 'number' ? value : Number(value) || 0;
     valueCell.font = { ...FONTS.base, bold: true };
     valueCell.alignment = { horizontal: 'right' };
     applyThinBorder(valueCell);
@@ -158,30 +175,49 @@ function createSummarySheet(workbook, input) {
 
   sheet.getRow(10).height = 12;
 
-  // Derived rates
+  // Derived rates section
   sheet.getCell('A11').value = 'Derived Rates';
   sheet.getCell('A11').font = FONTS.sectionHeader;
   sheet.getRow(11).height = 20;
 
-  const { distinctUsersWhoWrote, reachedHumanHandoff, usersWithMoreThanOneInbound, usersWon } = metrics;
-  const rates = [
-    ['Handoff rate', safePercent(reachedHumanHandoff, distinctUsersWhoWrote)],
-    ['Repeat writers rate', safePercent(usersWithMoreThanOneInbound, distinctUsersWhoWrote)],
-    ['Win rate (of handoffs)', safePercent(usersWon, reachedHumanHandoff)],
+  // Derived rates with Excel formulas (not precomputed strings)
+  // Each formula is wrapped with IFERROR to avoid #DIV/0!
+  const rateFormulas = [
+    {
+      label: 'Handoff rate',
+      // = ReachedHandoff / DistinctUsers
+      formula: `IFERROR(${KPI_CELLS.reachedHandoff}/${KPI_CELLS.distinctUsers},0)`,
+    },
+    {
+      label: 'Repeat writers rate',
+      // = UsersWithMoreThanOneInbound / DistinctUsers
+      formula: `IFERROR(${KPI_CELLS.repeatWriters}/${KPI_CELLS.distinctUsers},0)`,
+    },
+    {
+      label: 'Win rate (of handoffs)',
+      // = UsersWon / ReachedHandoff
+      formula: `IFERROR(${KPI_CELLS.usersWon}/${KPI_CELLS.reachedHandoff},0)`,
+    },
   ];
 
   currentRow = 12;
-  rates.forEach(([label, value]) => {
+  rateFormulas.forEach(({ label, formula }) => {
     const labelCell = sheet.getCell(`A${currentRow}`);
     const valueCell = sheet.getCell(`B${currentRow}`);
+
     labelCell.value = label;
     labelCell.font = FONTS.italic;
     labelCell.alignment = { horizontal: 'left' };
     applyThinBorder(labelCell);
-    valueCell.value = value;
+
+    // Set formula (not a precomputed value)
+    valueCell.value = { formula };
     valueCell.font = { ...FONTS.base, bold: true };
     valueCell.alignment = { horizontal: 'right' };
+    // Apply percentage number format
+    valueCell.numFmt = PERCENT_FORMAT;
     applyThinBorder(valueCell);
+
     currentRow++;
   });
 
@@ -196,6 +232,7 @@ function createSummarySheet(workbook, input) {
     '• Inbound users counted from ConversationMessage collection; legacy Message used as fallback.',
     '• Human handoff inferred from Conversation creation.',
     '• "Won" status measured from Conversation workflowStatus field.',
+    '• Derived rates use Excel formulas; 0% shown if denominator is zero.',
   ];
 
   currentRow = 17;
@@ -228,7 +265,7 @@ function createVehiclePartPairsSheet(workbook, pairs, options = {}) {
 
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
 
-  // Enable autofilter for all columns
+  // Enable autofilter for all columns (including Testing if present)
   sheet.autoFilter = {
     from: { row: 1, column: 1 },
     to: { row: 1, column: headers.length },
@@ -241,18 +278,30 @@ function createVehiclePartPairsSheet(workbook, pairs, options = {}) {
   });
 
   sortedPairs.forEach((pair) => {
-    let createdAtValue = '';
+    // CreatedAt: store as Date object for Excel date type
+    let createdAtValue = null;
     if (pair.createdAt) {
       const d = new Date(pair.createdAt);
       if (!isNaN(d.getTime())) createdAtValue = d;
     }
 
+    // Year: convert to number where possible
+    let yearValue = pair.year;
+    if (yearValue !== null && yearValue !== undefined && yearValue !== '') {
+      const numYear = Number(yearValue);
+      if (!isNaN(numYear)) {
+        yearValue = numYear;
+      }
+    } else {
+      yearValue = '';
+    }
+
     const rowData = [
-      createdAtValue,
+      createdAtValue ?? '',
       pair.plate ?? '',
       pair.vehicleMake ?? '',
       pair.vehicleModel ?? '',
-      pair.year ?? '',
+      yearValue,
       pair.partDescription ?? '',
     ];
 
@@ -267,12 +316,16 @@ function createVehiclePartPairsSheet(workbook, pairs, options = {}) {
       applyThinBorder(cell);
     });
 
+    // CreatedAt cell: apply date format if it's a Date
     const createdAtCell = row.getCell(1);
     if (createdAtValue instanceof Date) {
-      createdAtCell.numFmt = 'yyyy-mm-dd hh:mm';
+      createdAtCell.numFmt = DATE_FORMAT;
     }
     createdAtCell.alignment = { horizontal: 'left' };
-    row.getCell(5).alignment = { horizontal: 'right' };
+
+    // Year cell: right-align for numbers
+    const yearCell = row.getCell(5);
+    yearCell.alignment = { horizontal: 'right' };
 
     // Testing column: enable text wrap
     if (includeTestingCol) {
@@ -314,4 +367,3 @@ export async function writeExcelReport(input, filePath) {
 
   await workbook.xlsx.writeFile(filePath);
 }
-

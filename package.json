@@ -28,6 +28,7 @@
     "smoke:pairs:plate": "node scripts/smoke-pairs-plate.js",
     "smoke:pairs:testing": "node scripts/smoke-pairs-testing.js",
     "smoke:pairs:testing-coverage": "node scripts/smoke-pairs-testing-coverage.js",
+    "smoke:excel:formulas": "node scripts/smoke-excel-formulas.js",
     "i18n:dict": "node scripts/i18n-dict.js",
     "i18n:promote": "node scripts/i18n-cache-promote.js"
   },
