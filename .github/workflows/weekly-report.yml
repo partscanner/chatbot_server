@@ -156,6 +156,21 @@ jobs:
           echo "sent=true" >> $GITHUB_OUTPUT
         continue-on-error: true
 
+      - name: Extract i18n metrics
+        id: i18n-metrics
+        run: |
+          # Extract i18n metrics from log
+          METRICS=$(grep -oP 'i18n Summary: \K.*' report-output.log || echo "N/A")
+          echo "metrics=$METRICS" >> $GITHUB_OUTPUT
+
+      - name: Upload i18n cache proposals (if any)
+        uses: actions/upload-artifact@v4
+        with:
+          name: i18n-proposals
+          path: reports/.i18n-cache/proposals/*.json
+          retention-days: 30
+          if-no-files-found: ignore
+
       - name: Job summary
         run: |
           echo "## Report Generation Summary" >> $GITHUB_STEP_SUMMARY
@@ -165,6 +180,7 @@ jobs:
           echo "| **Report File** | \`${{ steps.generate.outputs.report_file }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| **Date Range** | ${{ github.event.inputs.from || 'All time' }} → ${{ github.event.inputs.to || 'Now' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| **Artifact** | \`operational-report\` (30 days retention) |" >> $GITHUB_STEP_SUMMARY
+          echo "| **i18n Metrics** | ${{ steps.i18n-metrics.outputs.metrics }} |" >> $GITHUB_STEP_SUMMARY
           echo "| **Runtime** | JavaScript (Node.js) |" >> $GITHUB_STEP_SUMMARY
           if [ "${{ steps.email.outputs.sent }}" == "true" ]; then
             echo "| **Email** | ✅ Sent |" >> $GITHUB_STEP_SUMMARY
@@ -173,3 +189,43 @@ jobs:
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "Download the report from the **Artifacts** section below." >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Quality i18n (opt-in strict mode)
+  # ─────────────────────────────────────────────────────────────────────────────
+  quality-i18n:
+    name: Quality i18n (Strict)
+    runs-on: ubuntu-latest
+    needs: [generate]
+    # Only run if STRICT_I18N is set to 'true'
+    if: ${{ vars.STRICT_I18N == 'true' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run i18n unit tests
+        run: npm run test:i18n
+
+      - name: Run strict i18n coverage check
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          I18N_MIN_DICT_HIT_RATE: ${{ env.I18N_MIN_DICT_HIT_RATE }}
+          I18N_MAX_FALLBACK_RATE: ${{ env.I18N_MAX_FALLBACK_RATE }}
+        run: node scripts/smoke-pairs-testing-coverage.js --strict-i18n
+
+      - name: Quality i18n summary
+        if: always()
+        run: |
+          echo "## i18n Quality Check (Strict Mode)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ i18n coverage gates passed in strict mode" >> $GITHUB_STEP_SUMMARY

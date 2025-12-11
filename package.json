@@ -29,7 +29,11 @@
     "smoke:pairs:testing": "node scripts/smoke-pairs-testing.js",
     "smoke:pairs:testing-coverage": "node scripts/smoke-pairs-testing-coverage.js",
     "smoke:excel:formulas": "node scripts/smoke-excel-formulas.js",
+    "smoke:strict-i18n-api": "node scripts/smoke-strict-i18n-api.js",
+    "test:i18n": "node --test src/__tests__/i18n-normalize.test.js",
     "i18n:dict": "node scripts/i18n-dict.js",
+    "i18n:dict:list": "node scripts/i18n-dict.js list --target=parts && node scripts/i18n-dict.js list --target=make",
+    "i18n:dict:audit": "node scripts/i18n-dict.js audit --target=parts && node scripts/i18n-dict.js audit --target=make",
     "i18n:promote": "node scripts/i18n-cache-promote.js"
   },
   "repository": {
