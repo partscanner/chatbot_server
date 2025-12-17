@@ -1,30 +1,30 @@
 /**
  * CORS Configuration
- * 
+ *
  * Configures Cross-Origin Resource Sharing for:
  * - Express REST API
  * - Socket.IO connections
- * 
+ *
  * Required for Agent Dashboard frontend to communicate with backend.
- * 
- * Environment Variables:
- * - ALLOWED_ORIGINS: Comma-separated list of allowed origins
- *   Example: "https://agent-panel-part-scanner-bot.vercel.app,http://localhost:5173"
+ *
+ * Configuration is loaded from runtimeEnv.js based on APP_ENV:
+ * - APP_ENV=development → uses ALLOWED_ORIGINS_DEV
+ * - APP_ENV=production → uses ALLOWED_ORIGINS_PROD
  */
 
 import cors from 'cors';
+import config from './runtimeEnv.js';
 
 /**
- * Parse allowed origins from environment variable
- * @returns {string[]} Array of allowed origin URLs
+ * Get allowed origins from config (already parsed from env)
  */
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
-  .split(',')
-  .map(o => o.trim())
-  .filter(Boolean);
+const allowedOrigins = config.cors.allowedOrigins;
 
 // Log allowed origins on startup
-console.log('[CORS] Allowed origins from env:', allowedOrigins.length > 0 ? allowedOrigins : 'NONE - will block all origins with origin header');
+console.log(
+  `[CORS] AppEnv=${config.appEnv} | Allowed origins:`,
+  allowedOrigins.length > 0 ? allowedOrigins : 'NONE - will block all origins with origin header'
+);
 
 /**
  * CORS configuration for Express middleware
@@ -62,13 +62,12 @@ export const corsMiddleware = cors(corsOptions);
 export const socketCorsConfig = {
   origin: allowedOrigins.length > 0 ? allowedOrigins : false,
   methods: ['GET', 'POST'],
-  credentials: false
+  credentials: false,
 };
 
 export default {
   allowedOrigins,
   corsOptions,
   corsMiddleware,
-  socketCorsConfig
+  socketCorsConfig,
 };
-

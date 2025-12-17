@@ -1,2 +1,0 @@
-{"success":false,"error":"WhatsApp API error: 400 Bad Request"}
-HTTP_STATUS:500

@@ -34,7 +34,17 @@
     "i18n:dict": "node scripts/i18n-dict.js",
     "i18n:dict:list": "node scripts/i18n-dict.js list --target=parts && node scripts/i18n-dict.js list --target=make",
     "i18n:dict:audit": "node scripts/i18n-dict.js audit --target=parts && node scripts/i18n-dict.js audit --target=make",
-    "i18n:promote": "node scripts/i18n-cache-promote.js"
+    "i18n:promote": "node scripts/i18n-cache-promote.js",
+    "env:print": "node scripts/env-print.js",
+    "env:verify": "node scripts/env-verify.js",
+    "env:doctor": "node scripts/env-doctor.js",
+    "ci:guard": "node scripts/ci-env-guard.js",
+    "test:runtime": "node --test src/__tests__/runtime-guards.test.js",
+    "test:routing": "node --test src/__tests__/routing.api-base-path.test.js",
+    "test:google-translate": "node --test src/__tests__/google-translate.test.js",
+    "smoke:env:dev": "APP_ENV=development node scripts/smoke-env.js",
+    "smoke:env:prod": "APP_ENV=production node scripts/smoke-env.js",
+    "smoke:report:env": "node scripts/smoke-report-env.js"
   },
   "repository": {
     "type": "git",

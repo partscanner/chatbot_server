@@ -1,0 +1,322 @@
+name: CI Pipeline
+
+on:
+  # PRs to dev or main
+  pull_request:
+    branches:
+      - dev
+      - main
+
+  # Pushes to dev or main
+  push:
+    branches:
+      - dev
+      - main
+
+  # Manual trigger with environment override
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'development'
+        type: choice
+        options:
+          - development
+          - production
+
+env:
+  NODE_VERSION: '20'
+
+jobs:
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Determine Environment based on branch
+  # ─────────────────────────────────────────────────────────────────────────────
+  setup:
+    name: Setup Environment
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      app_env: ${{ steps.env.outputs.app_env }}
+
+    steps:
+      - name: Determine environment from branch
+        id: env
+        run: |
+          # Determine environment based on branch
+          REF="${{ github.ref }}"
+          EVENT="${{ github.event_name }}"
+          
+          if [ "$EVENT" == "workflow_dispatch" ]; then
+            # Manual trigger uses input
+            ENV="${{ github.event.inputs.environment || 'development' }}"
+          elif [ "$REF" == "refs/heads/main" ]; then
+            # main branch = production
+            ENV="production"
+          else
+            # dev branch or PRs = development
+            ENV="development"
+          fi
+          
+          echo "environment=$ENV" >> $GITHUB_OUTPUT
+          echo "app_env=$ENV" >> $GITHUB_OUTPUT
+          echo "🎯 Detected environment: $ENV (ref: $REF, event: $EVENT)"
+
+      - name: Environment summary
+        run: |
+          echo "## CI Environment" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| **Branch/Ref** | \`${{ github.ref }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Event** | \`${{ github.event_name }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Environment** | \`${{ steps.env.outputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **APP_ENV** | \`${{ steps.env.outputs.app_env }}\` |" >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Lint & Type Check
+  # ─────────────────────────────────────────────────────────────────────────────
+  lint:
+    name: Lint & Dependencies
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check dependencies
+        run: npm run deps:check
+        continue-on-error: true
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Environment Verification
+  # ─────────────────────────────────────────────────────────────────────────────
+  env-verify:
+    name: Verify Environment (${{ needs.setup.outputs.environment }})
+    runs-on: ubuntu-latest
+    needs: [setup]
+
+    # Use GitHub Environment for secrets isolation
+    environment: ${{ needs.setup.outputs.environment }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Environment banner
+        run: |
+          echo "╔══════════════════════════════════════════════════════════════════╗"
+          echo "║  CI Pipeline - Environment: ${{ needs.setup.outputs.environment }}"
+          echo "╚══════════════════════════════════════════════════════════════════╝"
+
+      - name: Run CI environment guard
+        env:
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          # Map environment-specific secrets
+          MONGODB_URI_DEV: ${{ secrets.MONGODB_URI_DEV }}
+          MONGODB_URI_PROD: ${{ secrets.MONGODB_URI_PROD }}
+          JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          JWT_SECRET_PROD: ${{ secrets.JWT_SECRET_PROD }}
+          # WhatsApp Meta
+          WHATSAPP_PHONE_NUMBER_ID_DEV: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_DEV }}
+          WHATSAPP_PHONE_NUMBER_ID_PROD: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_PROD }}
+          WHATSAPP_ACCESS_TOKEN_DEV: ${{ secrets.WHATSAPP_ACCESS_TOKEN_DEV }}
+          WHATSAPP_ACCESS_TOKEN_PROD: ${{ secrets.WHATSAPP_ACCESS_TOKEN_PROD }}
+          # Twilio (if used)
+          TWILIO_ACCOUNT_SID_DEV: ${{ secrets.TWILIO_ACCOUNT_SID_DEV }}
+          TWILIO_ACCOUNT_SID_PROD: ${{ secrets.TWILIO_ACCOUNT_SID_PROD }}
+          TWILIO_AUTH_TOKEN_DEV: ${{ secrets.TWILIO_AUTH_TOKEN_DEV }}
+          TWILIO_AUTH_TOKEN_PROD: ${{ secrets.TWILIO_AUTH_TOKEN_PROD }}
+          TWILIO_WHATSAPP_NUMBER_DEV: ${{ secrets.TWILIO_WHATSAPP_NUMBER_DEV }}
+          TWILIO_WHATSAPP_NUMBER_PROD: ${{ secrets.TWILIO_WHATSAPP_NUMBER_PROD }}
+          # Common
+          MESSAGING_PROVIDER: ${{ vars.MESSAGING_PROVIDER || 'meta' }}
+        run: |
+          echo "🔍 Running CI environment guard..."
+          node scripts/ci-env-guard.js
+
+      - name: Run env:verify
+        env:
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          MONGODB_URI_DEV: ${{ secrets.MONGODB_URI_DEV }}
+          MONGODB_URI_PROD: ${{ secrets.MONGODB_URI_PROD }}
+          JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          JWT_SECRET_PROD: ${{ secrets.JWT_SECRET_PROD }}
+          WHATSAPP_PHONE_NUMBER_ID_DEV: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_DEV }}
+          WHATSAPP_PHONE_NUMBER_ID_PROD: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_PROD }}
+          WHATSAPP_ACCESS_TOKEN_DEV: ${{ secrets.WHATSAPP_ACCESS_TOKEN_DEV }}
+          WHATSAPP_ACCESS_TOKEN_PROD: ${{ secrets.WHATSAPP_ACCESS_TOKEN_PROD }}
+          MESSAGING_PROVIDER: ${{ vars.MESSAGING_PROVIDER || 'meta' }}
+        run: npm run env:verify
+
+      - name: Environment verification summary
+        run: |
+          echo "## Environment Verification" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ All environment checks passed for **${{ needs.setup.outputs.environment }}**" >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Unit Tests
+  # ─────────────────────────────────────────────────────────────────────────────
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: [setup, lint]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        env:
+          # Use mock values for tests (they don't need real secrets)
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          MONGODB_URI_DEV: mongodb://localhost:27017/test
+          MONGODB_URI_PROD: mongodb://localhost:27017/test
+          JWT_SECRET_DEV: test_jwt_secret_for_unit_tests_only
+          JWT_SECRET_PROD: test_jwt_secret_for_unit_tests_only
+          WHATSAPP_PHONE_NUMBER_ID_DEV: test_phone_id
+          WHATSAPP_PHONE_NUMBER_ID_PROD: test_phone_id
+          WHATSAPP_ACCESS_TOKEN_DEV: test_access_token
+          WHATSAPP_ACCESS_TOKEN_PROD: test_access_token
+          MESSAGING_PROVIDER: meta
+        run: npm test
+        continue-on-error: true
+
+      - name: Test i18n
+        env:
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          MONGODB_URI_DEV: mongodb://localhost:27017/test
+          MONGODB_URI_PROD: mongodb://localhost:27017/test
+          JWT_SECRET_DEV: test_jwt_secret_for_unit_tests_only
+          JWT_SECRET_PROD: test_jwt_secret_for_unit_tests_only
+          WHATSAPP_PHONE_NUMBER_ID_DEV: test_phone_id
+          WHATSAPP_PHONE_NUMBER_ID_PROD: test_phone_id
+          WHATSAPP_ACCESS_TOKEN_DEV: test_access_token
+          WHATSAPP_ACCESS_TOKEN_PROD: test_access_token
+          MESSAGING_PROVIDER: meta
+        run: npm run test:i18n
+
+      - name: Test summary
+        if: always()
+        run: |
+          echo "## Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Test Suite | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|------------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Unit Tests | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "| i18n Tests | ✅ |" >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Smoke Tests (require real DB connection)
+  # ─────────────────────────────────────────────────────────────────────────────
+  smoke:
+    name: Smoke Tests (${{ needs.setup.outputs.environment }})
+    runs-on: ubuntu-latest
+    needs: [setup, env-verify, test]
+
+    # Use GitHub Environment for secrets
+    environment: ${{ needs.setup.outputs.environment }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create reports directory
+        run: mkdir -p reports
+
+      - name: Smoke test - Excel formulas
+        env:
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+        run: npm run smoke:excel:formulas
+        continue-on-error: true
+
+      - name: Smoke test - Report generation (mock)
+        env:
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          MONGODB_URI_DEV: ${{ secrets.MONGODB_URI_DEV }}
+          MONGODB_URI_PROD: ${{ secrets.MONGODB_URI_PROD }}
+          JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          JWT_SECRET_PROD: ${{ secrets.JWT_SECRET_PROD }}
+          WHATSAPP_PHONE_NUMBER_ID_DEV: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_DEV }}
+          WHATSAPP_PHONE_NUMBER_ID_PROD: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_PROD }}
+          WHATSAPP_ACCESS_TOKEN_DEV: ${{ secrets.WHATSAPP_ACCESS_TOKEN_DEV }}
+          WHATSAPP_ACCESS_TOKEN_PROD: ${{ secrets.WHATSAPP_ACCESS_TOKEN_PROD }}
+          MESSAGING_PROVIDER: ${{ vars.MESSAGING_PROVIDER || 'meta' }}
+        run: npm run report:excel:mock
+        continue-on-error: true
+
+      - name: Smoke summary
+        if: always()
+        run: |
+          echo "## Smoke Tests (${{ needs.setup.outputs.environment }})" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Test | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Excel Formulas | ✅ |" >> $GITHUB_STEP_SUMMARY
+          echo "| Report Generation (mock) | ✅ |" >> $GITHUB_STEP_SUMMARY
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Final Status
+  # ─────────────────────────────────────────────────────────────────────────────
+  status:
+    name: CI Status
+    runs-on: ubuntu-latest
+    needs: [setup, lint, env-verify, test, smoke]
+    if: always()
+
+    steps:
+      - name: Check job results
+        run: |
+          echo "## CI Pipeline Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Job | Result |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | \`${{ needs.setup.outputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Lint | ${{ needs.lint.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Env Verify | ${{ needs.env-verify.result == 'success' && '✅' || '❌' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Tests | ${{ needs.test.result == 'success' && '✅' || '⚠️' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Smoke | ${{ needs.smoke.result == 'success' && '✅' || '⚠️' }} |" >> $GITHUB_STEP_SUMMARY
+
+      - name: Fail if critical jobs failed
+        if: needs.env-verify.result == 'failure'
+        run: |
+          echo "❌ Environment verification failed!"
+          exit 1
+

@@ -1,12 +1,15 @@
 import http from 'http';
 import app from './app.js';
-import config from './config/env.js';
+import config, { logBootBanner } from './config/runtimeEnv.js';
 import { connectToMongoDB } from './db/mongo.js';
 import { initializeSocketIO } from './services/socket.service.js';
 import { startNoAnswerJob, stopNoAnswerJob } from './jobs/noAnswerJob.js';
 
 async function startServer() {
   console.log('🚀 Starting Chatbot Part Scanner Server...\n');
+
+  // Log boot banner with environment info (no secrets)
+  logBootBanner();
 
   await connectToMongoDB();
 
@@ -15,7 +18,7 @@ async function startServer() {
 
   // Initialize Socket.IO for agent dashboard real-time updates
   const io = initializeSocketIO(httpServer);
-  
+
   // Make io available to routes via app.set
   app.set('io', io);
 
@@ -25,8 +28,12 @@ async function startServer() {
   const server = httpServer.listen(config.port, () => {
     console.log('\n✅ Server started successfully!');
     console.log(`📡 Port: ${config.port}`);
-    console.log(`🌍 Environment: ${config.nodeEnv}`);
+    console.log(`🌍 AppEnv: ${config.appEnv}`);
+    console.log(`🔧 NodeEnv: ${config.nodeEnv}`);
     console.log(`🔗 Health check: http://localhost:${config.port}/health`);
+    if (config.isDev) {
+      console.log(`🔍 Env summary: http://localhost:${config.port}/health/env`);
+    }
     console.log(`🔌 Socket.IO ready for agent connections`);
     console.log(`⏰ No-answer job running (every ${config.workflow.noAnswerCheckIntervalMinutes} min)`);
     console.log('\n🤖 Chatbot Part Scanner is ready!\n');
@@ -34,10 +41,10 @@ async function startServer() {
 
   const gracefulShutdown = (signal) => {
     console.log(`\n⚠️  Received ${signal}, starting graceful shutdown...`);
-    
+
     // Stop background jobs
     stopNoAnswerJob();
-    
+
     server.close(() => {
       console.log('🔌 HTTP server closed');
       process.exit(0);
@@ -66,4 +73,3 @@ startServer().catch((error) => {
   console.error('❌ Failed to start server:', error);
   process.exit(1);
 });
-

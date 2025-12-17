@@ -1,6 +1,6 @@
 /**
  * TwilioProvider - Twilio WhatsApp API Implementation
- * 
+ *
  * This provider implements the MessagingProvider interface for Twilio's WhatsApp API.
  * Key differences from Meta:
  * - Uses Twilio SDK for message sending
@@ -8,24 +8,54 @@
  * - No interactive buttons support - uses text fallback ("Reply 1 or 2")
  * - No read receipts support - markMessageAsRead is a no-op
  * - Flat webhook payload structure vs Meta's nested format
+ *
+ * Configuration is loaded from runtimeEnv.js based on APP_ENV:
+ * - APP_ENV=development → uses TWILIO_*_DEV variables
+ * - APP_ENV=production → uses TWILIO_*_PROD variables
+ *
+ * NO FALLBACK CREDENTIALS: If required Twilio vars are missing, startup fails.
  */
 
 import { MessagingProvider } from './MessagingProvider.js';
-import config from '../config/env.js';
+import config, { logMessagingSend, redactPhone } from '../config/runtimeEnv.js';
 import { getMessage } from '../i18n/index.js';
 import twilio from 'twilio';
+import { canSendTo } from '../services/messagingGuard.service.js';
 
 export class TwilioProvider extends MessagingProvider {
   constructor() {
     super();
-    
-    // Use test credentials if not configured (for testing purposes)
-    this.accountSid = config.twilio.accountSid || process.env.TWILIO_ACCOUNT_SID || 'ACtest1234567890abcdef1234567890abcd';
-    this.authToken = config.twilio.authToken || process.env.TWILIO_AUTH_TOKEN || 'test_auth_token_32_characters_long';
-    this.whatsappNumber = config.twilio.whatsappNumber || process.env.TWILIO_WHATSAPP_NUMBER || 'whatsapp:+14155238886';
-    
+
+    // Validate required configuration (already validated in runtimeEnv, but be explicit)
+    if (config.messagingProvider === 'twilio') {
+      if (!config.twilio.accountSid) {
+        throw new Error(
+          `[TwilioProvider] Missing TWILIO_ACCOUNT_SID_${config.appEnv.toUpperCase()}. ` +
+          `Required when MESSAGING_PROVIDER=twilio and APP_ENV=${config.appEnv}`
+        );
+      }
+      if (!config.twilio.authToken) {
+        throw new Error(
+          `[TwilioProvider] Missing TWILIO_AUTH_TOKEN_${config.appEnv.toUpperCase()}. ` +
+          `Required when MESSAGING_PROVIDER=twilio and APP_ENV=${config.appEnv}`
+        );
+      }
+      if (!config.twilio.whatsappNumber) {
+        throw new Error(
+          `[TwilioProvider] Missing TWILIO_WHATSAPP_NUMBER_${config.appEnv.toUpperCase()}. ` +
+          `Required when MESSAGING_PROVIDER=twilio and APP_ENV=${config.appEnv}`
+        );
+      }
+    }
+
+    this.accountSid = config.twilio.accountSid;
+    this.authToken = config.twilio.authToken;
+    this.whatsappNumber = config.twilio.whatsappNumber;
+
     // Initialize Twilio client
     this.client = twilio(this.accountSid, this.authToken);
+
+    console.log(`[TwilioProvider] Initialized for APP_ENV=${config.appEnv}`);
   }
 
   /**
@@ -37,10 +67,10 @@ export class TwilioProvider extends MessagingProvider {
 
   /**
    * Verify incoming webhook request from Twilio
-   * 
+   *
    * TODO: Implement proper HMAC-SHA256 signature validation in a future step.
    * For now, this is a minimal implementation to not break existing functionality.
-   * 
+   *
    * Twilio does not use GET challenge like Meta, so:
    * - GET requests receive a simple 200 response
    * - POST requests are not verified here (placeholder returns false)
@@ -74,13 +104,7 @@ export class TwilioProvider extends MessagingProvider {
       }
 
       // Twilio sends a flat payload for each message
-      const {
-        MessageSid,
-        From,
-        To,
-        Body,
-        NumMedia
-      } = body;
+      const { MessageSid, From, To, Body, NumMedia } = body;
 
       // Basic validation
       if (!MessageSid || !From) {
@@ -92,15 +116,15 @@ export class TwilioProvider extends MessagingProvider {
       if (Body && (!NumMedia || NumMedia === '0')) {
         // Strip "whatsapp:" prefix and "+" from phone numbers
         const normalizedFrom = From.replace('whatsapp:', '').replace('+', '');
-        
+
         console.log(`📩 [Twilio] Text message from ${normalizedFrom}: "${Body}"`);
-        
+
         messages.push({
           messageId: MessageSid,
           from: normalizedFrom,
           timestamp: Date.now().toString(), // Twilio doesn't provide timestamp in webhook, generate locally
           text: Body,
-          type: 'text'
+          type: 'text',
         });
       } else if (NumMedia && parseInt(NumMedia) > 0) {
         // Media messages - for now, ignore and log TODO
@@ -110,7 +134,6 @@ export class TwilioProvider extends MessagingProvider {
       } else {
         console.log(`📩 [Twilio] Skipping message: No Body and NumMedia=${NumMedia}`);
       }
-
     } catch (error) {
       console.error('❌ Error parsing Twilio WhatsApp webhook:', error);
     }
@@ -125,105 +148,185 @@ export class TwilioProvider extends MessagingProvider {
   normalizePhoneForTwilio(phone) {
     // Remove any existing "whatsapp:" prefix
     let normalized = phone.replace('whatsapp:', '').trim();
-    
+
     // Add + prefix if not present
     if (!normalized.startsWith('+')) {
       normalized = '+' + normalized;
     }
-    
+
     return 'whatsapp:' + normalized;
   }
 
   /**
    * Send a text message via Twilio SDK
+   * Includes SAFE_SEND guard check
    */
   async sendTextMessage(recipientPhone, messageKey, params = {}, language = 'he') {
+    // Phase 3: SAFE_SEND guard check
+    const safeSendCheck = canSendTo(recipientPhone);
+    if (!safeSendCheck.allowed) {
+      console.warn(`🛡️ [SAFE_SEND] Blocked message to ${redactPhone(recipientPhone)}: ${safeSendCheck.reason}`);
+      logMessagingSend({
+        action: 'blocked',
+        provider: 'twilio',
+        recipient: recipientPhone,
+        messageKey,
+        allowed: false,
+        reason: safeSendCheck.reason,
+        success: false,
+      });
+      return {
+        success: false,
+        blocked: true,
+        reason: safeSendCheck.reason,
+      };
+    }
+
     try {
       const messageText = getMessage(language, messageKey, params);
-      
+
       const normalizedTo = this.normalizePhoneForTwilio(recipientPhone);
       const normalizedFrom = this.normalizePhoneForTwilio(this.whatsappNumber);
-      
-      console.log(`📤 [Twilio] Sending WhatsApp message to ${recipientPhone} (${language}:${messageKey})`);
+
+      console.log(`📤 [Twilio] Sending WhatsApp message to ${redactPhone(recipientPhone)} (${language}:${messageKey})`);
 
       const message = await this.client.messages.create({
         from: normalizedFrom,
         to: normalizedTo,
-        body: messageText
+        body: messageText,
       });
 
       console.log('✅ [Twilio] Message sent successfully:', message.sid);
+      logMessagingSend({
+        action: 'send',
+        provider: 'twilio',
+        recipient: recipientPhone,
+        messageKey,
+        allowed: true,
+        reason: safeSendCheck.reason,
+        success: true,
+      });
       return {
         success: true,
         messageId: message.sid,
-        data: message
+        data: message,
       };
-
     } catch (error) {
       console.error('❌ [Twilio] Failed to send WhatsApp message:', error.message);
-      
+
       if (error.code) {
         console.error('   Twilio Error Code:', error.code);
       }
 
+      logMessagingSend({
+        action: 'send',
+        provider: 'twilio',
+        recipient: recipientPhone,
+        messageKey,
+        allowed: true,
+        reason: safeSendCheck.reason,
+        success: false,
+        error: error.message,
+      });
+
       return {
         success: false,
-        error: error.message
+        error: error.message,
       };
     }
   }
 
   /**
    * Send a vehicle choice message (text fallback, no buttons)
-   * 
+   * Includes SAFE_SEND guard check
+   *
    * Twilio WhatsApp Sandbox doesn't support interactive buttons like Meta.
    * We send a text message with "Reply 1 or 2" instructions instead.
    * The conversation logic already handles "1" and "2" text replies, so this is compatible.
    */
   async sendVehicleChoiceMessage(options) {
     const { to, lang = 'he', detailsBlock } = options;
-    
+
+    // Phase 3: SAFE_SEND guard check
+    const safeSendCheck = canSendTo(to);
+    if (!safeSendCheck.allowed) {
+      console.warn(`🛡️ [SAFE_SEND] Blocked vehicle choice message to ${redactPhone(to)}: ${safeSendCheck.reason}`);
+      logMessagingSend({
+        action: 'blocked',
+        provider: 'twilio',
+        recipient: to,
+        messageKey: 'reuseVehicleQuestion',
+        allowed: false,
+        reason: safeSendCheck.reason,
+        success: false,
+      });
+      return {
+        success: false,
+        blocked: true,
+        reason: safeSendCheck.reason,
+      };
+    }
+
     try {
       // Use the same reuseVehicleQuestion message key as Meta
       // The i18n message already contains "Reply 1 or 2" instructions
       const bodyText = getMessage(lang, 'reuseVehicleQuestion', { detailsBlock });
-      
+
       const normalizedTo = this.normalizePhoneForTwilio(to);
       const normalizedFrom = this.normalizePhoneForTwilio(this.whatsappNumber);
-      
-      console.log(`📤 [Twilio] Sending vehicle choice message (text fallback) to ${to} (${lang}:reuseVehicleQuestion)`);
+
+      console.log(`📤 [Twilio] Sending vehicle choice message (text fallback) to ${redactPhone(to)} (${lang}:reuseVehicleQuestion)`);
 
       const message = await this.client.messages.create({
         from: normalizedFrom,
         to: normalizedTo,
-        body: bodyText
+        body: bodyText,
       });
 
       console.log('✅ [Twilio] Vehicle choice message sent successfully:', message.sid);
+      logMessagingSend({
+        action: 'send',
+        provider: 'twilio',
+        recipient: to,
+        messageKey: 'reuseVehicleQuestion',
+        allowed: true,
+        reason: safeSendCheck.reason,
+        success: true,
+      });
       return {
         success: true,
         messageId: message.sid,
         data: message,
-        bodyText // Return body text for message persistence
+        bodyText, // Return body text for message persistence
       };
-
     } catch (error) {
       console.error('❌ [Twilio] Failed to send vehicle choice message:', error.message);
-      
+
       if (error.code) {
         console.error('   Twilio Error Code:', error.code);
       }
 
+      logMessagingSend({
+        action: 'send',
+        provider: 'twilio',
+        recipient: to,
+        messageKey: 'reuseVehicleQuestion',
+        allowed: true,
+        reason: safeSendCheck.reason,
+        success: false,
+        error: error.message,
+      });
+
       return {
         success: false,
-        error: error.message
+        error: error.message,
       };
     }
   }
 
   /**
    * Mark a message as read (no-op for Twilio)
-   * 
+   *
    * Twilio WhatsApp API does not support read receipts like Meta does.
    * This is a no-op that returns success to maintain interface compatibility.
    */
@@ -234,4 +337,3 @@ export class TwilioProvider extends MessagingProvider {
 }
 
 export default TwilioProvider;
-

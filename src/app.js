@@ -8,10 +8,28 @@ import studioRoutes from './routes/studio.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import agentRoutes from './routes/agent.routes.js';
 import { adminAuth } from './middleware/adminAuth.js';
-import config from './config/env.js';
+import config, { getEnvSummary, getDbNameFromUri } from './config/runtimeEnv.js';
 import { corsMiddleware } from './config/cors.js';
 
 const app = express();
+
+// ============================================================================
+// Phase 3/4: API_BASE_PATH Support
+// ============================================================================
+// Allows mounting all routes under a prefix (e.g., /dev, /staging)
+// If not set, routes are mounted at root (backward compatible)
+const basePath = config.apiBasePath || '';
+const mountPath = (path) => basePath + path;
+
+// Track route groups for boot banner
+const routeGroups = {
+  webhook: 0,
+  auth: 0,
+  agent: 0,
+  admin: 0,
+  studio: 0,
+  debug: 0,
+};
 
 // Request logging - log all incoming requests for debugging
 app.use((req, res, next) => {
@@ -35,60 +53,112 @@ app.use(corsMiddleware);
 // /studio/bot-webhook bypass the global JSON parser entirely and use their
 // own express.text() parser defined in studio.routes.js.
 // ============================================================================
-app.use('/studio', studioRoutes);
-console.log('🎭 Twilio Studio integration enabled at /studio/* (before global JSON parser)');
+app.use(mountPath('/studio'), studioRoutes);
+routeGroups.studio = 1;
 
 // Global body parsers for all OTHER routes
 // These run AFTER Studio routes, so /studio/* is not affected
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// ============================================================================
+// Health Endpoints
+// ============================================================================
+
+/**
+ * GET /health (always at root, not affected by API_BASE_PATH)
+ * Basic health check - always available
+ */
 app.get('/health', (req, res) => {
   res.json({
     status: 'healthy',
     timestamp: new Date().toISOString(),
     service: 'chatbot-partscanner',
-    version: '1.0.0'
+    version: '1.0.0',
+    apiBasePath: basePath || '/',
   });
 });
 
-app.use('/whatsapp', whatsappRoutes);
+/**
+ * GET /health/env
+ * Environment summary - DEV ONLY
+ * Returns non-sensitive environment metadata for quick verification.
+ * Blocked in production for security.
+ */
+app.get('/health/env', (req, res) => {
+  // Only allow in development
+  if (config.appEnv !== 'development') {
+    return res.status(403).json({
+      error: 'Forbidden',
+      message: 'Environment summary is only available in development',
+    });
+  }
+
+  res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    environment: getEnvSummary(),
+  });
+});
+
+// Also mount health at base path if set
+if (basePath) {
+  app.get(mountPath('/health'), (req, res) => {
+    res.json({
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      service: 'chatbot-partscanner',
+      version: '1.0.0',
+      apiBasePath: basePath,
+    });
+  });
+}
+
+// ============================================================================
+// Application Routes
+// ============================================================================
+
+app.use(mountPath('/whatsapp'), whatsappRoutes);
+routeGroups.webhook = 2; // GET verify + POST receive
 
 // Alias for Twilio webhook (for backward compatibility)
 // Twilio console expects: POST /webhooks/twilio/whatsapp
 // But our main webhook is at: POST /whatsapp/webhook
 // This alias redirects Twilio requests to the main webhook handler
-app.use('/webhooks/twilio/whatsapp', whatsappRoutes);
+app.use(mountPath('/webhooks/twilio/whatsapp'), whatsappRoutes);
 
 // Agent authentication routes
-app.use('/auth', authRoutes);
-console.log('🔐 Agent auth enabled at /auth/*');
+app.use(mountPath('/auth'), authRoutes);
+routeGroups.auth = 2; // login + refresh
 
 // Agent dashboard API routes (protected by agentAuth middleware)
-app.use('/agent', agentRoutes);
-console.log('👥 Agent dashboard API enabled at /agent/*');
+app.use(mountPath('/agent'), agentRoutes);
+routeGroups.agent = 5; // conversations, messages, etc.
 
 // Admin API routes (protected by adminAuth middleware)
-app.use('/admin/part-requests', adminAuth, adminPartRequestsRoutes);
+app.use(mountPath('/admin/part-requests'), adminAuth, adminPartRequestsRoutes);
+routeGroups.admin = 3;
 
 // Admin Reports API (protected by adminAuth middleware)
-app.use('/admin/reports', adminReportsRoutes);
-console.log('📊 Admin reports API enabled at /admin/reports/*');
+app.use(mountPath('/admin/reports'), adminReportsRoutes);
 
 // Human agent reply API (protected by adminAuth middleware)
-app.use('/api/human', humanReplyRoutes);
-console.log('🤝 Human reply API enabled at /api/human/*');
+app.use(mountPath('/api/human'), humanReplyRoutes);
 
 // Debug routes (only available in development)
-if (config.nodeEnv === 'development') {
-  app.use('/debug', debugRoutes);
-  console.log('🧪 Debug routes enabled at /debug/*');
+if (config.appEnv === 'development') {
+  app.use(mountPath('/debug'), debugRoutes);
+  routeGroups.debug = 2;
 }
+
+// ============================================================================
+// Error Handling
+// ============================================================================
 
 app.use((req, res) => {
   res.status(404).json({
     error: 'Not Found',
-    message: `Cannot ${req.method} ${req.path}`
+    message: `Cannot ${req.method} ${req.path}`,
   });
 });
 
@@ -96,9 +166,52 @@ app.use((err, req, res, next) => {
   console.error('❌ Unhandled error:', err);
   res.status(500).json({
     error: 'Internal Server Error',
-    message: process.env.NODE_ENV === 'development' ? err.message : 'Something went wrong'
+    message: config.appEnv === 'development' ? err.message : 'Something went wrong',
   });
 });
 
-export default app;
+// ============================================================================
+// Phase 4: Boot Banner Export
+// ============================================================================
 
+/**
+ * Log detailed boot banner with route information
+ * Called from server.js after the app is configured
+ */
+export function logAppBootBanner() {
+  const dbName = getDbNameFromUri(config.mongodbUri);
+  const basePathDisplay = basePath || '<root>';
+  const totalRoutes = Object.values(routeGroups).reduce((a, b) => a + b, 0);
+
+  console.log('');
+  console.log('╔══════════════════════════════════════════════════════════════════╗');
+  console.log('║                   CHATBOT PART SCANNER API                        ║');
+  console.log('╟──────────────────────────────────────────────────────────────────╢');
+  console.log(`║  AppEnv:       ${config.appEnv.padEnd(50)}║`);
+  console.log(`║  NodeEnv:      ${config.nodeEnv.padEnd(50)}║`);
+  console.log(`║  Database:     ${dbName.padEnd(50)}║`);
+  console.log(`║  Provider:     ${config.messagingProvider.padEnd(50)}║`);
+  console.log(`║  API_BASE_PATH:${basePathDisplay.padEnd(50)}║`);
+  console.log('╟──────────────────────────────────────────────────────────────────╢');
+  console.log(`║  Routes:       ${String(totalRoutes).padEnd(50)}║`);
+  const groupsSummary = Object.entries(routeGroups)
+    .filter(([, count]) => count > 0)
+    .map(([name, count]) => `${name}:${count}`)
+    .join(', ');
+  console.log(`║                ${groupsSummary.padEnd(50)}║`);
+  console.log('╚══════════════════════════════════════════════════════════════════╝');
+  console.log('');
+}
+
+/**
+ * Get route configuration for testing
+ */
+export function getRouteConfig() {
+  return {
+    basePath,
+    mountPath,
+    routeGroups,
+  };
+}
+
+export default app;

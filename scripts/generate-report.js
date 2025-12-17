@@ -5,9 +5,11 @@
  * Generates operational reports in JSON or Excel format.
  *
  * Usage:
- *   node scripts/generate-report.js --format=xlsx --from=2025-01-01 --to=2025-12-31
- *   node scripts/generate-report.js --format=json
- *   node scripts/generate-report.js --mock --format=xlsx
+ *   APP_ENV=development node scripts/generate-report.js --format=xlsx --from=2025-01-01 --to=2025-12-31
+ *   APP_ENV=production node scripts/generate-report.js --format=json
+ *   APP_ENV=development node scripts/generate-report.js --mock --format=xlsx
+ *
+ * Note: APP_ENV is required. The script uses per-environment database credentials.
  */
 
 import 'dotenv/config';
@@ -15,6 +17,11 @@ import { resolve, join } from 'path';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import mongoose from 'mongoose';
+
+// Import config for APP_ENV-aware database selection
+// Note: This import will fail fast if APP_ENV is missing
+import config, { getDbNameFromUri } from '../src/config/runtimeEnv.js';
+
 import { gatherAllMetrics as gatherRealMetrics } from '../src/reports/repository.js';
 import { writeExcelReport } from '../src/reports/excelReport.js';
 import { writeCsvExports } from '../src/reports/csvExport.js';
@@ -28,15 +35,19 @@ import { enrichPairsWithTesting } from '../src/reports/i18n/enrich.js';
 const LOG_PREFIX = '[REPORT]';
 
 /**
- * Connect to MongoDB
+ * Connect to MongoDB using APP_ENV-specific URI
  */
 async function connectMongo() {
-  const uri = process.env.MONGODB_URI;
+  const uri = config.mongodbUri;
   if (!uri) {
-    throw new Error('MONGODB_URI environment variable is required');
+    throw new Error(`MONGODB_URI_${config.appEnv.toUpperCase()} environment variable is required`);
   }
+
+  const dbName = getDbNameFromUri(uri);
+  console.error(`${LOG_PREFIX} Connecting to DB: ${dbName} (APP_ENV=${config.appEnv})`);
+
   await mongoose.connect(uri);
-  console.error(`${LOG_PREFIX} DB Connected`);
+  console.error(`${LOG_PREFIX} DB Connected: ${dbName}`);
 }
 
 /**
@@ -88,6 +99,9 @@ function generateMockMetrics(params = {}) {
 }
 
 async function main() {
+  // Log environment info
+  console.error(`${LOG_PREFIX} APP_ENV=${config.appEnv} | NodeEnv=${config.nodeEnv}`);
+
   const argv = await yargs(hideBin(process.argv))
     .option('from', {
       type: 'string',
@@ -198,7 +212,7 @@ async function main() {
   if (testingCol) {
     console.error(`${LOG_PREFIX} Enriching pairs with Testing column...`);
     if (translateMissing) {
-      console.error(`${LOG_PREFIX} Provider translation enabled (TRANSLATE_PROVIDER=${process.env.TRANSLATE_PROVIDER || 'none'})`);
+      console.error(`${LOG_PREFIX} Provider translation enabled (TRANSLATE_PROVIDER=${config.i18n.translateProvider})`);
     }
     const enrichResult = await enrichPairsWithTesting(metrics.vehiclePartPairs, {
       translateMissing,
@@ -284,4 +298,3 @@ main().catch((err) => {
   console.error(`${LOG_PREFIX} Error: ${err.message}`);
   process.exitCode = 1;
 });
-

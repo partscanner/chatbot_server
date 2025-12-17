@@ -5,7 +5,7 @@ on:
   schedule:
     - cron: '0 9 * * MON'
 
-  # Allow manual trigger with optional date range
+  # Allow manual trigger with optional date range and environment override
   workflow_dispatch:
     inputs:
       from:
@@ -16,6 +16,14 @@ on:
         description: 'End date (YYYY-MM-DD, optional)'
         required: false
         default: ''
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - development
 
 env:
   NODE_VERSION: '20'
@@ -26,11 +34,38 @@ env:
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────────────
+  # Determine Environment
+  # ─────────────────────────────────────────────────────────────────────────────
+  setup:
+    name: Setup Environment
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      app_env: ${{ steps.env.outputs.app_env }}
+
+    steps:
+      - name: Determine environment
+        id: env
+        run: |
+          # For scheduled runs, always use production
+          # For manual runs, use the input
+          if [ "${{ github.event_name }}" == "schedule" ]; then
+            ENV="production"
+          else
+            ENV="${{ github.event.inputs.environment || 'production' }}"
+          fi
+          
+          echo "environment=$ENV" >> $GITHUB_OUTPUT
+          echo "app_env=$ENV" >> $GITHUB_OUTPUT
+          echo "🎯 Target environment: $ENV"
+
+  # ─────────────────────────────────────────────────────────────────────────────
   # Quality Gate: Dependency check (JS-only, no TS tooling)
   # ─────────────────────────────────────────────────────────────────────────────
   quality:
     name: Quality Gate
     runs-on: ubuntu-latest
+    needs: [setup]
 
     steps:
       - name: Checkout repository
@@ -61,11 +96,14 @@ jobs:
   # Generate Report: Create Excel report and upload as artifact
   # ─────────────────────────────────────────────────────────────────────────────
   generate:
-    name: Generate Report
+    name: Generate Report (${{ needs.setup.outputs.environment }})
     runs-on: ubuntu-latest
-    needs: [quality]
+    needs: [setup, quality]
     # Run even if quality gate has warnings
     if: always() && needs.quality.result != 'failure'
+
+    # Use GitHub Environment for secrets isolation
+    environment: ${{ needs.setup.outputs.environment }}
 
     outputs:
       report_file: ${{ steps.generate.outputs.report_file }}
@@ -84,13 +122,55 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Environment banner
+        run: |
+          echo "╔══════════════════════════════════════════════════════════════════╗"
+          echo "║  Weekly Report - Environment: ${{ needs.setup.outputs.environment }}"
+          echo "╚══════════════════════════════════════════════════════════════════╝"
+
+      - name: Verify environment configuration
+        env:
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          # Map environment-specific secrets
+          MONGODB_URI_DEV: ${{ secrets.MONGODB_URI_DEV }}
+          MONGODB_URI_PROD: ${{ secrets.MONGODB_URI_PROD }}
+          JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          JWT_SECRET_PROD: ${{ secrets.JWT_SECRET_PROD }}
+          # WhatsApp Meta (conditional based on provider)
+          WHATSAPP_PHONE_NUMBER_ID_DEV: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_DEV }}
+          WHATSAPP_PHONE_NUMBER_ID_PROD: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_PROD }}
+          WHATSAPP_ACCESS_TOKEN_DEV: ${{ secrets.WHATSAPP_ACCESS_TOKEN_DEV }}
+          WHATSAPP_ACCESS_TOKEN_PROD: ${{ secrets.WHATSAPP_ACCESS_TOKEN_PROD }}
+          # Twilio (if used)
+          TWILIO_ACCOUNT_SID_DEV: ${{ secrets.TWILIO_ACCOUNT_SID_DEV }}
+          TWILIO_ACCOUNT_SID_PROD: ${{ secrets.TWILIO_ACCOUNT_SID_PROD }}
+          TWILIO_AUTH_TOKEN_DEV: ${{ secrets.TWILIO_AUTH_TOKEN_DEV }}
+          TWILIO_AUTH_TOKEN_PROD: ${{ secrets.TWILIO_AUTH_TOKEN_PROD }}
+          TWILIO_WHATSAPP_NUMBER_DEV: ${{ secrets.TWILIO_WHATSAPP_NUMBER_DEV }}
+          TWILIO_WHATSAPP_NUMBER_PROD: ${{ secrets.TWILIO_WHATSAPP_NUMBER_PROD }}
+          # Common
+          MESSAGING_PROVIDER: ${{ vars.MESSAGING_PROVIDER || 'meta' }}
+        run: |
+          echo "🔍 Running CI environment guard..."
+          node scripts/ci-env-guard.js
+
       - name: Create reports directory
         run: mkdir -p reports
 
       - name: Generate Excel report
         id: generate
         env:
-          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          # Map secrets based on environment
+          MONGODB_URI_DEV: ${{ secrets.MONGODB_URI_DEV }}
+          MONGODB_URI_PROD: ${{ secrets.MONGODB_URI_PROD }}
+          JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          JWT_SECRET_PROD: ${{ secrets.JWT_SECRET_PROD }}
+          WHATSAPP_PHONE_NUMBER_ID_DEV: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_DEV }}
+          WHATSAPP_PHONE_NUMBER_ID_PROD: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_PROD }}
+          WHATSAPP_ACCESS_TOKEN_DEV: ${{ secrets.WHATSAPP_ACCESS_TOKEN_DEV }}
+          WHATSAPP_ACCESS_TOKEN_PROD: ${{ secrets.WHATSAPP_ACCESS_TOKEN_PROD }}
+          MESSAGING_PROVIDER: ${{ vars.MESSAGING_PROVIDER || 'meta' }}
         run: |
           # Build command with optional date parameters
           ARGS="--format=xlsx"
@@ -120,7 +200,7 @@ jobs:
       - name: Upload report artifact
         uses: actions/upload-artifact@v4
         with:
-          name: operational-report
+          name: operational-report-${{ needs.setup.outputs.environment }}
           path: reports/*.xlsx
           retention-days: 30
           if-no-files-found: error
@@ -129,12 +209,23 @@ jobs:
       # Smoke Tests (non-blocking by default)
       # ─────────────────────────────────────────────────────────────────────────────
       - name: Smoke test - Excel formulas
+        env:
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
         run: npm run smoke:excel:formulas
         continue-on-error: true
 
       - name: Smoke test - i18n coverage
         env:
-          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          MONGODB_URI_DEV: ${{ secrets.MONGODB_URI_DEV }}
+          MONGODB_URI_PROD: ${{ secrets.MONGODB_URI_PROD }}
+          JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          JWT_SECRET_PROD: ${{ secrets.JWT_SECRET_PROD }}
+          WHATSAPP_PHONE_NUMBER_ID_DEV: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_DEV }}
+          WHATSAPP_PHONE_NUMBER_ID_PROD: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_PROD }}
+          WHATSAPP_ACCESS_TOKEN_DEV: ${{ secrets.WHATSAPP_ACCESS_TOKEN_DEV }}
+          WHATSAPP_ACCESS_TOKEN_PROD: ${{ secrets.WHATSAPP_ACCESS_TOKEN_PROD }}
+          MESSAGING_PROVIDER: ${{ vars.MESSAGING_PROVIDER || 'meta' }}
           I18N_MIN_DICT_HIT_RATE: ${{ env.I18N_MIN_DICT_HIT_RATE }}
           I18N_MAX_FALLBACK_RATE: ${{ env.I18N_MAX_FALLBACK_RATE }}
         run: npm run smoke:pairs:testing-coverage
@@ -166,22 +257,24 @@ jobs:
       - name: Upload i18n cache proposals (if any)
         uses: actions/upload-artifact@v4
         with:
-          name: i18n-proposals
+          name: i18n-proposals-${{ needs.setup.outputs.environment }}
           path: reports/.i18n-cache/proposals/*.json
           retention-days: 30
           if-no-files-found: ignore
 
       - name: Job summary
         run: |
-          echo "## Report Generation Summary" >> $GITHUB_STEP_SUMMARY
+          echo "## Weekly Report Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| **Environment** | \`${{ needs.setup.outputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **APP_ENV** | \`${{ needs.setup.outputs.app_env }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| **Report File** | \`${{ steps.generate.outputs.report_file }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "| **Date Range** | ${{ github.event.inputs.from || 'All time' }} → ${{ github.event.inputs.to || 'Now' }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Artifact** | \`operational-report\` (30 days retention) |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Artifact** | \`operational-report-${{ needs.setup.outputs.environment }}\` (30 days retention) |" >> $GITHUB_STEP_SUMMARY
           echo "| **i18n Metrics** | ${{ steps.i18n-metrics.outputs.metrics }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Runtime** | JavaScript (Node.js) |" >> $GITHUB_STEP_SUMMARY
+          echo "| **Runtime** | JavaScript (Node.js ${{ env.NODE_VERSION }}) |" >> $GITHUB_STEP_SUMMARY
           if [ "${{ steps.email.outputs.sent }}" == "true" ]; then
             echo "| **Email** | ✅ Sent |" >> $GITHUB_STEP_SUMMARY
           else
@@ -196,9 +289,11 @@ jobs:
   quality-i18n:
     name: Quality i18n (Strict)
     runs-on: ubuntu-latest
-    needs: [generate]
+    needs: [setup, generate]
     # Only run if STRICT_I18N is set to 'true'
     if: ${{ vars.STRICT_I18N == 'true' }}
+
+    environment: ${{ needs.setup.outputs.environment }}
 
     steps:
       - name: Checkout repository
@@ -218,7 +313,16 @@ jobs:
 
       - name: Run strict i18n coverage check
         env:
-          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          APP_ENV: ${{ needs.setup.outputs.app_env }}
+          MONGODB_URI_DEV: ${{ secrets.MONGODB_URI_DEV }}
+          MONGODB_URI_PROD: ${{ secrets.MONGODB_URI_PROD }}
+          JWT_SECRET_DEV: ${{ secrets.JWT_SECRET_DEV }}
+          JWT_SECRET_PROD: ${{ secrets.JWT_SECRET_PROD }}
+          WHATSAPP_PHONE_NUMBER_ID_DEV: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_DEV }}
+          WHATSAPP_PHONE_NUMBER_ID_PROD: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID_PROD }}
+          WHATSAPP_ACCESS_TOKEN_DEV: ${{ secrets.WHATSAPP_ACCESS_TOKEN_DEV }}
+          WHATSAPP_ACCESS_TOKEN_PROD: ${{ secrets.WHATSAPP_ACCESS_TOKEN_PROD }}
+          MESSAGING_PROVIDER: ${{ vars.MESSAGING_PROVIDER || 'meta' }}
           I18N_MIN_DICT_HIT_RATE: ${{ env.I18N_MIN_DICT_HIT_RATE }}
           I18N_MAX_FALLBACK_RATE: ${{ env.I18N_MAX_FALLBACK_RATE }}
         run: node scripts/smoke-pairs-testing-coverage.js --strict-i18n
@@ -227,5 +331,10 @@ jobs:
         if: always()
         run: |
           echo "## i18n Quality Check (Strict Mode)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| **Environment** | \`${{ needs.setup.outputs.environment }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| **APP_ENV** | \`${{ needs.setup.outputs.app_env }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "✅ i18n coverage gates passed in strict mode" >> $GITHUB_STEP_SUMMARY

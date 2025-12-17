@@ -1,13 +1,21 @@
 import jwt from 'jsonwebtoken';
+import config from '../config/runtimeEnv.js';
 
 /**
  * JWT Utilities for Agent Authentication
- * 
+ *
  * Provides token generation and verification for agent dashboard auth.
+ *
+ * Configuration is loaded from runtimeEnv.js based on APP_ENV:
+ * - APP_ENV=development → uses JWT_SECRET_DEV
+ * - APP_ENV=production → uses JWT_SECRET_PROD
+ *
+ * NO FALLBACK SECRET: If JWT_SECRET is missing, startup fails.
  */
 
-const JWT_SECRET = process.env.JWT_SECRET || 'fallback-secret-CHANGE-IN-PRODUCTION';
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
+// Get JWT configuration from runtimeEnv (already validated)
+const JWT_SECRET = config.jwt.secret;
+const JWT_EXPIRES_IN = config.jwt.expiresIn;
 
 /**
  * Generate a JWT token for an agent
@@ -17,7 +25,7 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 export function generateToken(payload) {
   try {
     return jwt.sign(payload, JWT_SECRET, {
-      expiresIn: JWT_EXPIRES_IN
+      expiresIn: JWT_EXPIRES_IN,
     });
   } catch (error) {
     console.error('[JWT] Error generating token:', error);
@@ -60,6 +68,5 @@ export function extractTokenFromHeader(authHeader) {
 export default {
   generateToken,
   verifyToken,
-  extractTokenFromHeader
+  extractTokenFromHeader,
 };
-
