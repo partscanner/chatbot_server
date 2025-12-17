@@ -50,12 +50,24 @@ function getTransporter() {
  */
 export async function sendInternalEmail({ to, subject, text, html }) {
   try {
-    console.log(`📧 [EmailService] Sending email to ${to}: ${subject}`);
+    console.log(`📧 [EmailService] Attempting to send email...`);
+    console.log(`   To: ${to}`);
+    console.log(`   From: ${config.notifications.emailFrom}`);
+    console.log(`   Subject: ${subject}`);
+    console.log(`   SMTP Host: ${config.smtp.host}:${config.smtp.port}`);
+    console.log(`   SMTP Secure: ${config.smtp.secure}`);
+    console.log(`   SMTP User: ${config.smtp.user ? '(configured)' : '(EMPTY)'}`);
 
     const transport = getTransporter();
 
+    // Use SMTP_USER as from address if NOTIFY_EMAIL_FROM matches or for Gmail
+    // This prevents sender mismatch errors
+    const fromAddress = config.smtp.host?.includes('gmail') && config.smtp.user
+      ? config.smtp.user
+      : config.notifications.emailFrom;
+
     const mailOptions = {
-      from: config.notifications.emailFrom,
+      from: fromAddress,
       to,
       subject,
       text
@@ -65,9 +77,13 @@ export async function sendInternalEmail({ to, subject, text, html }) {
       mailOptions.html = html;
     }
 
+    console.log(`📤 [EmailService] Calling transport.sendMail()...`);
     const info = await transport.sendMail(mailOptions);
 
-    console.log(`✅ [EmailService] Email sent successfully: ${info.messageId}`);
+    console.log(`✅ [EmailService] Email send SUCCESS`);
+    console.log(`   Message ID: ${info.messageId || 'N/A'}`);
+    console.log(`   Response: ${info.response || 'N/A'}`);
+    console.log(`   To: ${to}`);
 
     return {
       success: true,
@@ -75,16 +91,22 @@ export async function sendInternalEmail({ to, subject, text, html }) {
     };
 
   } catch (error) {
-    console.error(`❌ [EmailService] Failed to send email to ${to}:`, error.message);
+    console.error(`❌ [EmailService] Email send FAILED`);
+    console.error(`   Error: ${error.message}`);
+    console.error(`   Error Code: ${error.code || 'N/A'}`);
+    console.error(`   To: ${to}`);
+    console.error(`   From: ${config.notifications.emailFrom}`);
+    console.error(`   SMTP Host: ${config.smtp.host}:${config.smtp.port}`);
 
     // Log more details in development
     if (config.nodeEnv === 'development') {
-      console.error('   Details:', error);
+      console.error(`   Full Error Details:`, error);
     }
 
     return {
       success: false,
-      error: error.message
+      error: error.message,
+      errorCode: error.code
     };
   }
 }

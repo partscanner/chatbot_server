@@ -73,8 +73,36 @@ function buildPartRequestSummary(partRequest, user, session) {
  */
 async function sendEmailNotification(partRequest, user, session) {
   try {
+    // Normalize channels: trim whitespace and lowercase
+    const normalizedChannels = config.notifications.channels
+      .map(ch => ch.trim().toLowerCase())
+      .filter(Boolean);
+    
+    // Check if email notifications are enabled
+    const emailEnabled = normalizedChannels.includes('email');
+    if (!emailEnabled) {
+      console.log(`ℹ️  [NotificationService] Email notifications disabled`);
+      console.log(`   NOTIFY_CHANNELS parsed: [${normalizedChannels.join(', ')}]`);
+      console.log(`   'email' not found in channels, skipping notification`);
+      return;
+    }
+
+    // Check if recipient is configured
+    if (!config.notifications.emailTo || config.notifications.emailTo.trim() === '') {
+      console.warn(`⚠️  [NotificationService] Email recipient not configured (NOTIFY_EMAIL_TO is empty), skipping notification`);
+      return;
+    }
+
     const summary = buildPartRequestSummary(partRequest, user, session);
     const subject = `[PartScanner] New Part Request (WhatsApp)`;
+
+    console.log(`📧 [NotificationService] Starting email send...`);
+    console.log(`   Request ID: ${partRequest._id}`);
+    console.log(`   Session ID: ${session._id}`);
+    console.log(`   User: ${user.phone}`);
+    console.log(`   To: ${config.notifications.emailTo}`);
+    console.log(`   From: ${config.notifications.emailFrom}`);
+    console.log(`   Subject: ${subject}`);
 
     const result = await sendInternalEmail({
       to: config.notifications.emailTo,
@@ -83,13 +111,23 @@ async function sendEmailNotification(partRequest, user, session) {
     });
 
     if (result.success) {
-      console.log(`📨 [NotificationService] Internal email sent to ${config.notifications.emailTo}`);
+      console.log(`✅ [NotificationService] Email send SUCCESS`);
+      console.log(`   Message ID: ${result.messageId || 'N/A'}`);
+      console.log(`   Recipient: ${config.notifications.emailTo}`);
+      console.log(`   Request ID: ${partRequest._id}`);
     } else {
-      console.error(`❌ [NotificationService] Failed to send internal email:`, result.error);
+      console.error(`❌ [NotificationService] Email send FAILED`);
+      console.error(`   Error: ${result.error || 'Unknown error'}`);
+      console.error(`   Request ID: ${partRequest._id}`);
+      console.error(`   Recipient: ${config.notifications.emailTo}`);
     }
 
   } catch (error) {
-    console.error(`❌ [NotificationService] Error sending email notification:`, error.message);
+    console.error(`❌ [NotificationService] Exception during email send`);
+    console.error(`   Error: ${error.message}`);
+    console.error(`   Error Code: ${error.code || 'N/A'}`);
+    console.error(`   Request ID: ${partRequest._id}`);
+    console.error(`   Session ID: ${session._id}`);
   }
 }
 
@@ -117,15 +155,31 @@ async function sendWhatsAppNotification(partRequest, user, session) {
  */
 export async function notifyNewPartRequest(partRequest, user, session) {
   try {
-    console.log(`📢 [NotificationService] Sending email notification for part request ${partRequest._id}`);
+    console.log(`📢 [NotificationService] New part request notification triggered`);
+    console.log(`   Request ID: ${partRequest._id}`);
+    console.log(`   Session ID: ${session._id}`);
+    console.log(`   User: ${user.phone}`);
+    console.log(`   Vehicle: ${partRequest.vehicle.plate}`);
+    console.log(`   Part: ${partRequest.partDescription}`);
+    
+    // Log configuration state for debugging
+    console.log(`   [Config] APP_ENV: ${config.appEnv}`);
+    console.log(`   [Config] NOTIFY_CHANNELS: [${config.notifications.channels.join(', ')}]`);
+    console.log(`   [Config] NOTIFY_EMAIL_TO: ${config.notifications.emailTo ? '(configured)' : '(EMPTY)'}`);
+    console.log(`   [Config] NOTIFY_EMAIL_FROM: ${config.notifications.emailFrom ? '(configured)' : '(EMPTY)'}`);
 
-    // Always send email notification (WhatsApp is disabled)
+    // Send email notification (respects NOTIFY_CHANNELS and NOTIFY_EMAIL_TO)
     await sendEmailNotification(partRequest, user, session);
 
   } catch (error) {
     // Never throw errors from notification service
     // The conversation flow must continue even if notifications fail
-    console.error(`❌ [NotificationService] Critical error in notifyNewPartRequest:`, error.message);
+    console.error(`❌ [NotificationService] Critical error in notifyNewPartRequest`);
+    console.error(`   Error: ${error.message}`);
+    console.error(`   Request ID: ${partRequest._id}`);
+    if (error.stack) {
+      console.error(`   Stack: ${error.stack.split('\n').slice(0, 3).join('\n')}`);
+    }
   }
 }
 

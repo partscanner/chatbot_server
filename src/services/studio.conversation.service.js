@@ -20,6 +20,7 @@ import { getMessage } from '../i18n/index.js';
 import { fetchVehicleByPlate } from './vehicle.service.js';
 import { isValidIsraeliPlate } from '../utils/licensePlate.js';
 import { createHandoffConversation, handleHumanModeMessage } from './human.handoff.service.js';
+import { notifyNewPartRequest } from './notification.service.js';
 
 /**
  * Appends the restart hint to user-facing replies.
@@ -395,7 +396,7 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
       });
     }
     
-    await PartRequest.create({
+    const partRequest = await PartRequest.create({
       user: user._id,
       session: session._id,
       vehicle: {
@@ -420,6 +421,14 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
     await session.save();
     
     console.log(`[StudioConvo] PartRequest created, session marked for handoff`);
+    console.log(`[StudioConvo] ✅ PartRequest ID: ${partRequest._id}, triggering notification...`);
+    
+    // Trigger internal notification (non-blocking)
+    // This sends email to team when customer creates part request via Studio flow
+    notifyNewPartRequest(partRequest, user, session).catch(error => {
+      console.error(`[StudioConvo] ❌ Notification failed for PartRequest ${partRequest._id}:`, error.message);
+    });
+    
   } catch (error) {
     console.error(`[StudioConvo] Error creating PartRequest:`, error);
     // Don't fail the whole flow, just log
@@ -504,7 +513,7 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
       });
     }
     
-    await PartRequest.create({
+    const partRequest = await PartRequest.create({
       user: user._id,
       session: session._id,
       vehicle: {
@@ -529,6 +538,14 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
     await session.save();
     
     console.log(`[StudioConvo] PartRequest created, session marked for handoff`);
+    console.log(`[StudioConvo] ✅ PartRequest ID: ${partRequest._id}, triggering notification...`);
+    
+    // Trigger internal notification (non-blocking)
+    // This sends email to team when customer creates part request via Studio flow
+    notifyNewPartRequest(partRequest, user, session).catch(error => {
+      console.error(`[StudioConvo] ❌ Notification failed for PartRequest ${partRequest._id}:`, error.message);
+    });
+    
   } catch (error) {
     console.error(`[StudioConvo] Error creating PartRequest:`, error);
     // Don't fail the whole flow, just log
