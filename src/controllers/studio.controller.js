@@ -273,7 +273,17 @@ async function handleStudioBotWebhookCore(payload, res) {
 export async function handleStudioBotWebhookSafe(req, res) {
   try {
     console.log('[StudioWebhook] 📞 Received request from Twilio Studio');
+    console.log(`[StudioWebhook] 🔍 Method: ${req.method}, Path: ${req.path}, IP: ${req.ip}`);
     console.log(`[StudioWebhook] 📋 Content-Type: ${req.headers['content-type'] || 'not set'}`);
+    
+    // Log key headers for diagnostics (sanitize secrets)
+    const headerDiagnostics = {
+      'content-type': req.headers['content-type'] || '(not set)',
+      'x-studio-secret': req.headers['x-studio-secret'] ? '***' + req.headers['x-studio-secret'].slice(-4) : '(not set)',
+      'user-agent': req.headers['user-agent'] || '(not set)',
+      'x-forwarded-for': req.headers['x-forwarded-for'] || '(not set)',
+    };
+    console.log(`[StudioWebhook] 📋 Headers: ${JSON.stringify(headerDiagnostics)}`);
     
     // Log raw body (truncated for safety)
     const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);

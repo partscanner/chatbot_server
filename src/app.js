@@ -166,9 +166,19 @@ if (config.appEnv === 'development') {
 // ============================================================================
 
 app.use((req, res) => {
+  // Enhanced 404 logging for Studio-related endpoints
+  if (req.path.includes('studio') || req.path.includes('webhook')) {
+    console.warn(`⚠️  [404] Studio/Webhook endpoint not found: ${req.method} ${req.path}`);
+    console.warn(`[404] Possible fixes:`);
+    console.warn(`[404]   - If calling Studio webhook, use: ${basePath || ''}/studio/bot-webhook`);
+    console.warn(`[404]   - If calling WhatsApp webhook, use: ${basePath || ''}/whatsapp/webhook`);
+    console.warn(`[404]   - API_BASE_PATH is set to: "${basePath || '(root)'}"`);
+  }
+  
   res.status(404).json({
     error: 'Not Found',
     message: `Cannot ${req.method} ${req.path}`,
+    hint: basePath ? `API is mounted at: ${basePath}` : 'API is mounted at root',
   });
 });
 
