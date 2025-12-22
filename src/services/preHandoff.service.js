@@ -22,7 +22,6 @@ import config from '../config/runtimeEnv.js';
 import { shortId } from '../utils/requestId.js';
 import { translateMake, translatePart, normalizeModel } from '../reports/i18n/translator.js';
 import { normalizeSpaces } from '../reports/i18n/normalize.js';
-import { translateHebrewMake } from '../utils/normalizeMakeModel.js';
 import { getMessage } from '../i18n/index.js';
 
 /**
@@ -169,23 +168,21 @@ async function buildNormalizedPayload(user, partDescription) {
   // Translate make to English with aggressive fallback
   let make = makeEn || await translateMake(normalizeSpaces(rawMake));
   
-  // If make still contains Hebrew, try direct dictionary lookup
+  // If make still contains Hebrew after translation, strip location suffixes and retry
   if (hasHebrew(make)) {
     console.log(`[PreHandoff] ⚠️  Make contains Hebrew after translateMake: "${make}"`);
-    // Strip location suffixes like "סלובקיה" (Slovakia)
-    const makeClean = rawMake.split(/\s+/).filter(word => {
-      // Keep only words that look like brand names (not location suffixes)
-      return !word.match(/^(ס|י|ר|מ|ב|ל|א|ת|נ|ק|ג|ד|ה|ז|ח|ט|כ|ך|פ|ף|צ|ע|ש|ו)+$/);
-    })[0] || rawMake;
     
-    make = translateHebrewMake(makeClean);
-    console.log(`[PreHandoff] 🔄 Fallback translateHebrewMake("${makeClean}") → "${make}"`);
+    // Strip location suffixes like "סלובקיה" (Slovakia) and retry translation
+    const makeClean = rawMake.split(/\s+/)[0] || rawMake; // Take first word only
+    console.log(`[PreHandoff] 🔄 Retrying translateMake with first word only: "${makeClean}"`);
+    make = await translateMake(normalizeSpaces(makeClean));
   }
   
-  // Final fallback: if STILL Hebrew, remove it entirely
+  // Final fallback: if STILL Hebrew, strip non-ASCII
   if (hasHebrew(make)) {
-    console.log(`[PreHandoff] ⚠️  Make STILL contains Hebrew, using UNKNOWN: "${make}"`);
-    make = 'UNKNOWN';
+    console.log(`[PreHandoff] ⚠️  Make STILL contains Hebrew after retry, stripping non-ASCII: "${make}"`);
+    make = make.replace(/[^\x00-\x7F\s]/g, '').trim() || 'UNKNOWN';
+    console.log(`[PreHandoff] 🔄 After stripping: "${make}"`);
   }
   
   // Translate model to English with fallback

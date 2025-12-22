@@ -19,8 +19,10 @@ jest.mock('../i18n/index.js');
 jest.mock('../reports/i18n/translator.js', () => ({
   translateMake: jest.fn((text) => {
     // Simulate Hebrew -> English translation
+    // Handle both full text and first-word-only retries
     const makeMap = {
       'קיה': 'KIA',
+      'קיה סלובקיה': 'קיה סלובקיה', // Pass through with location suffix (triggers retry)
       'טויוטה': 'TOYOTA',
       'מאזדה': 'MAZDA',
     };
@@ -38,15 +40,6 @@ jest.mock('../reports/i18n/translator.js', () => ({
 }));
 jest.mock('../reports/i18n/normalize.js', () => ({
   normalizeSpaces: jest.fn((text) => text?.trim() || ''),
-}));
-jest.mock('../utils/normalizeMakeModel.js', () => ({
-  translateHebrewMake: jest.fn((text) => {
-    const map = {
-      'קיה': 'KIA',
-      'טויוטה': 'TOYOTA',
-    };
-    return map[text] || text;
-  }),
 }));
 jest.mock('../utils/requestId.js', () => ({
   shortId: jest.fn(() => 'test1234'),
