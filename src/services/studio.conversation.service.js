@@ -395,18 +395,22 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
   
   const vehicle = user.lastVehicle || {};
   
-  // Build customer reply based on n8n results
+  // Build customer reply based on n8n results and notification status
   let customerReply;
   
-  if (hasResults(preHandoffResult.results)) {
-    // n8n returned results - format them for WhatsApp
-    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results`);
+  if (preHandoffResult.customerNotified) {
+    // NO_RESULTS scenario - send specific Spanish message
+    console.log(`[StudioConvo][rid:${rid}] ⚠️  NO_RESULTS - sending fallback message (${preHandoffResult.customerMessageKey})`);
+    customerReply = preHandoffResult.customerMessageText;
+  } else if (hasResults(preHandoffResult.results)) {
+    // n8n returned results with URLs - format them for WhatsApp
+    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results with URLs`);
     const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
     const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
     customerReply = `${formattedResults}\n\n${ackMessage}`;
   } else {
-    // No results (disabled/failed/empty) - use neutral acknowledgment
-    console.log(`[StudioConvo][rid:${rid}] ℹ️  No n8n results (status: ${preHandoffResult.status})`);
+    // Disabled or other edge case - use neutral acknowledgment
+    console.log(`[StudioConvo][rid:${rid}] ℹ️  Using neutral acknowledgment (status: ${preHandoffResult.status})`);
     customerReply = getMessage(user.language || 'he', 'partReceivedNeutral', {});
   }
   
@@ -561,18 +565,22 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   
   const vehicle = user.lastVehicle || {};
   
-  // Build customer reply based on n8n results
+  // Build customer reply based on n8n results and notification status
   let customerReply;
   
-  if (hasResults(preHandoffResult.results)) {
-    // n8n returned results - format them for WhatsApp
-    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results`);
+  if (preHandoffResult.customerNotified) {
+    // NO_RESULTS scenario - send specific Spanish message
+    console.log(`[StudioConvo][rid:${rid}] ⚠️  NO_RESULTS - sending fallback message (${preHandoffResult.customerMessageKey})`);
+    customerReply = preHandoffResult.customerMessageText;
+  } else if (hasResults(preHandoffResult.results)) {
+    // n8n returned results with URLs - format them for WhatsApp
+    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results with URLs`);
     const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
     const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
     customerReply = `${formattedResults}\n\n${ackMessage}`;
   } else {
-    // No results (disabled/failed/empty) - use neutral acknowledgment
-    console.log(`[StudioConvo][rid:${rid}] ℹ️  No n8n results (status: ${preHandoffResult.status})`);
+    // Disabled or other edge case - use neutral acknowledgment
+    console.log(`[StudioConvo][rid:${rid}] ℹ️  Using neutral acknowledgment (status: ${preHandoffResult.status})`);
     customerReply = getMessage(user.language || 'he', 'partReceivedNeutral', {});
   }
   

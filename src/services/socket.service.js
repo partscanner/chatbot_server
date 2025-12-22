@@ -223,12 +223,19 @@ export function emitMessageNew(conversationId, message, requestId = null) {
  */
 export function emitPreHandoffResult(conversationId, preHandoffData, requestId = null) {
   if (io) {
+    // Emit conversation:n8n_results event with enhanced badge data
     const payload = {
       conversationId,
       status: preHandoffData.status,
       results: preHandoffData.results || [],
+      urls: preHandoffData.urls || [],
+      resultsCount: preHandoffData.resultsCount || 0,
+      urlsCount: (preHandoffData.urls || []).length,
       errorCode: preHandoffData.errorCode,
       errorMessage: preHandoffData.errorMessage,
+      customerNotified: preHandoffData.customerNotified || false,
+      customerMessageKey: preHandoffData.customerMessageKey || null,
+      normalized: preHandoffData.normalized || null,
     };
     
     // Include requestId as optional metadata if provided (merge with existing meta)
@@ -236,7 +243,15 @@ export function emitPreHandoffResult(conversationId, preHandoffData, requestId =
       payload.meta = { ...(payload.meta || {}), requestId };
     }
     
-    console.log(`[AgentSocket] Emitting conversation:n8n_results for: ${conversationId} (status: ${preHandoffData.status})`);
+    console.log(`[AgentSocket] Emitting conversation:n8n_results for: ${conversationId}`);
+    console.log(`[AgentSocket]    Status: ${preHandoffData.status}`);
+    console.log(`[AgentSocket]    Results: ${payload.resultsCount}, URLs: ${payload.urlsCount}`);
+    console.log(`[AgentSocket]    Customer notified: ${payload.customerNotified}`);
+    if (payload.normalized) {
+      console.log(`[AgentSocket]    Normalized searchline: "${payload.normalized.searchline}"`);
+      console.log(`[AgentSocket]    Normalized car_type: "${payload.normalized.car_type}"`);
+    }
+    
     io.to('agents').emit('conversation:n8n_results', payload);
   }
 }

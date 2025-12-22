@@ -5,13 +5,14 @@
  * the human handoff conversation.
  * 
  * Key responsibilities:
- * - Normalize user/vehicle data into n8n payload
+ * - Normalize user/vehicle data into clean English using Report translation pipeline
  * - Call n8n client (never throws)
  * - Return structured outcome with status classification
+ * - Handle NO_RESULTS scenarios with customer notification
  * 
  * Status values:
- * - success_with_results: n8n returned 1-3 results
- * - success_empty: n8n succeeded but returned 0 results
+ * - success_with_results: n8n returned 1-3 results with URLs
+ * - no_results: n8n succeeded but returned 0 results or no URLs
  * - failed: n8n call failed (timeout/network/invalid response/etc)
  * - disabled: n8n integration is disabled in config
  */
@@ -19,6 +20,8 @@
 import { searchParts } from '../integrations/n8n/index.js';
 import config from '../config/runtimeEnv.js';
 import { shortId } from '../utils/requestId.js';
+import { translateMake, translatePart, normalizeModel } from '../reports/i18n/translator.js';
+import { normalizeSpaces } from '../reports/i18n/normalize.js';
 
 /**
  * Execute pre-handoff automation.
@@ -36,14 +39,52 @@ export async function executePreHandoff(user, partDescription, requestId = null)
   
   console.log(`[PreHandoff][rid:${rid}] Executing pre-handoff automation for user: ${user.phone}`);
   
+  // Check for DEV-only forced NO_RESULTS scenario
+  if (config.isDev && process.env.N8N_FORCE_NO_RESULTS_DEV === 'true') {
+    console.log(`[PreHandoff][rid:${rid}] ⚠️  N8N_FORCE_NO_RESULTS_DEV=true - simulating NO_RESULTS`);
+    const normalized = await buildNormalizedPayload(user, partDescription);
+    return {
+      status: 'no_results',
+      results: [],
+      urls: [],
+      resultsCount: 0,
+      errorCode: null,
+      errorMessage: null,
+      normalized,
+      customerNotified: true,
+      customerMessageKey: 'NO_RESULTS_HUMAN_FOLLOWUP',
+      customerMessageText: 'No hemos encontrado el articulo deseado para tu auto pero un agente humano lo buscara a mano para ti. Aguarda unos minutos por favor.',
+      meta: {
+        requestId: requestId || undefined,
+        durationMs: 0,
+        attempts: 0,
+        timestamp: new Date().toISOString(),
+        forced: true,
+      },
+    };
+  }
+  
+  // Build normalized payload using Report translation pipeline
+  const normalized = await buildNormalizedPayload(user, partDescription);
+  
+  console.log(`[PreHandoff][rid:${rid}] 📝 Normalized payload (Report pipeline):`);
+  console.log(`[PreHandoff][rid:${rid}]    searchline: "${normalized.searchline}"`);
+  console.log(`[PreHandoff][rid:${rid}]    car_type: "${normalized.car_type}"`);
+  
   // Check if n8n is enabled
   if (!config.n8n) {
     console.log(`[PreHandoff][rid:${rid}] n8n integration is disabled, skipping`);
     return {
       status: 'disabled',
       results: [],
-      errorCode: 'DISABLED', // Phase 2 Patch: Explicit DISABLED code
+      urls: [],
+      resultsCount: 0,
+      errorCode: 'DISABLED',
       errorMessage: null,
+      normalized,
+      customerNotified: false,
+      customerMessageKey: null,
+      customerMessageText: null,
       meta: {
         requestId: requestId || undefined,
         durationMs: Date.now() - startTime,
@@ -52,205 +93,163 @@ export async function executePreHandoff(user, partDescription, requestId = null)
     };
   }
   
-  // Build n8n request payload (legacy format)
-  const payload = buildN8nPayload(user, partDescription, requestId);
+  // Build legacy n8n request payload (only searchline + car_type)
+  const payload = {
+    searchline: normalized.searchline,
+    car_type: normalized.car_type
+  };
   
   console.log(`[PreHandoff][rid:${rid}] 🚀 Calling n8n webhook:`);
   console.log(`[PreHandoff][rid:${rid}]    URL: ${config.n8n.webhookUrl}`);
   console.log(`[PreHandoff][rid:${rid}]    Payload: ${JSON.stringify(payload)}`);
+  console.log(`[PreHandoff][rid:${rid}]    Timeout: ${config.n8n.timeoutMs}ms`);
   console.log(`[PreHandoff][rid:${rid}]    Auth: ${config.n8n.authToken ? '***configured***' : 'none'}`);
   
   // Call n8n (never throws, always returns normalized response)
   const n8nResponse = await searchParts(payload, requestId);
   
-  console.log(`[PreHandoff][rid:${rid}] n8n response:`, {
-    success: n8nResponse.success,
-    resultsCount: n8nResponse.results?.length || 0,
-    errorCode: n8nResponse.errorCode,
-    durationMs: n8nResponse.meta?.durationMs,
-    attempts: n8nResponse.meta?.attempts,
-  });
+  const totalDuration = Date.now() - startTime;
   
-  // Classify outcome
-  const outcome = classifyOutcome(n8nResponse, requestId, Date.now() - startTime);
+  // Extract URLs from results
+  const urls = (n8nResponse.results || []).map(r => r.url).filter(Boolean);
   
-  console.log(`[PreHandoff][rid:${rid}] Pre-handoff outcome: ${outcome.status}`);
+  console.log(`[PreHandoff][rid:${rid}] ✅ n8n response received:`);
+  console.log(`[PreHandoff][rid:${rid}]    Success: ${n8nResponse.success}`);
+  console.log(`[PreHandoff][rid:${rid}]    Results count: ${n8nResponse.results?.length || 0}`);
+  console.log(`[PreHandoff][rid:${rid}]    URLs count: ${urls.length}`);
+  console.log(`[PreHandoff][rid:${rid}]    Duration: ${totalDuration}ms`);
+  console.log(`[PreHandoff][rid:${rid}]    Error code: ${n8nResponse.errorCode || 'none'}`);
+  
+  // Classify outcome with enhanced data
+  const outcome = classifyOutcome(n8nResponse, requestId, totalDuration, normalized);
+  
+  console.log(`[PreHandoff][rid:${rid}] 📊 Pre-handoff outcome: ${outcome.status}`);
+  if (outcome.customerNotified) {
+    console.log(`[PreHandoff][rid:${rid}] 💬 Customer message: ${outcome.customerMessageKey}`);
+  }
   
   return outcome;
 }
 
 /**
- * Build n8n request payload from user data.
+ * Build normalized payload using Report translation pipeline.
  * 
- * LEGACY PAYLOAD CONTRACT for n8n workflow compatibility:
- * {
- *   searchline: "<EN normalized part query>",
- *   car_type: "<EN normalized Make Model Year>",
- *   language: "<optional>"
- * }
+ * Returns clean English text for searchline and car_type, suitable for n8n/SerpApi.
  * 
- * @param {Object} user - User model
- * @param {string} partDescription - Part description
- * @param {string} [requestId] - Request ID
- * @returns {Object} n8n payload (legacy format)
+ * Pipeline:
+ * - Part: translatePart() - dict → cache → provider → fallback
+ * - Make: translateMake() - dict → cache → provider → fallback (title-case)
+ * - Model: normalizeModel() - Hebrew passthrough, Latin title-case
+ * 
+ * @param {Object} user - User model instance
+ * @param {string} partDescription - Part description from user
+ * @returns {Promise<Object>} { searchline, car_type }
  */
-function buildN8nPayload(user, partDescription, requestId) {
-  // Extract vehicle info from user's last vehicle (if available)
-  const make = user.lastVehicle?.make || 'UNKNOWN';
-  const model = user.lastVehicle?.model || 'UNKNOWN';
+async function buildNormalizedPayload(user, partDescription) {
+  // Translate part description to English using Report pipeline
+  const searchline = await translatePart(normalizeSpaces(partDescription));
+  
+  // Extract vehicle info
+  const rawMake = user.lastVehicle?.make || 'UNKNOWN';
+  const rawModel = user.lastVehicle?.model || '';
   const year = user.lastVehicle?.year;
   
-  // Normalize part description to English (basic transliteration/normalization)
-  // For now, send as-is since n8n can handle Hebrew/English
-  // TODO: Add proper translation service integration if needed
-  const searchline = normalizeToEnglish(partDescription.trim());
+  // Translate make to English using Report pipeline
+  const make = await translateMake(normalizeSpaces(rawMake));
   
-  // Build car_type as "Make Model Year" string
-  let carType = `${make} ${model}`;
-  if (year) {
-    carType += ` ${year}`;
-  }
-  carType = normalizeToEnglish(carType);
+  // Normalize model (Hebrew kept as-is, Latin title-cased)
+  const model = rawModel ? await normalizeModel(normalizeSpaces(rawModel)) : '';
   
-  // Build legacy payload for n8n workflow
+  // Build car_type as "Make Model Year"
+  const parts = [make];
+  if (model) parts.push(model);
+  if (year) parts.push(String(year));
+  
+  const car_type = parts.join(' ');
+  
   return {
-    searchline,
-    car_type: carType,
-    language: user.language || 'he'
+    searchline: searchline || partDescription.trim(),
+    car_type: car_type || 'UNKNOWN'
   };
-}
-
-/**
- * Normalize text to English for n8n/SerpApi compatibility.
- * 
- * Basic normalization:
- * - If text is already Latin/English, return as-is
- * - If text contains Hebrew/non-Latin, attempt basic transliteration
- * - For now, we pass through as-is since Amazon/eBay search handles various languages
- * 
- * @param {string} text - Text to normalize
- * @returns {string} Normalized text
- */
-function normalizeToEnglish(text) {
-  if (!text || typeof text !== 'string') {
-    return '';
-  }
-  
-  // Trim and clean
-  let normalized = text.trim();
-  
-  // Basic Hebrew transliteration map (common auto parts terms)
-  const hebrewToEnglishMap = {
-    'בלם': 'brake',
-    'בלמים': 'brakes',
-    'דיסק': 'disc',
-    'רפידות': 'pads',
-    'רפידה': 'pad',
-    'שמן': 'oil',
-    'מנוע': 'engine',
-    'גלגל': 'wheel',
-    'צמיג': 'tire',
-    'מצבר': 'battery',
-    'פילטר': 'filter',
-    'אוויר': 'air',
-    'דלת': 'door',
-    'פגוש': 'bumper',
-    'מראה': 'mirror',
-    'חלון': 'window',
-    'פנס': 'light',
-    'מנעול': 'lock'
-  };
-  
-  // Check if text contains Hebrew characters
-  const hasHebrew = /[\u0590-\u05FF]/.test(normalized);
-  
-  if (hasHebrew) {
-    // Attempt basic word-by-word replacement
-    let transliterated = normalized;
-    for (const [hebrew, english] of Object.entries(hebrewToEnglishMap)) {
-      const regex = new RegExp(hebrew, 'gi');
-      transliterated = transliterated.replace(regex, english);
-    }
-    
-    // If we successfully replaced some terms, use transliterated version
-    if (transliterated !== normalized && !/[\u0590-\u05FF]/.test(transliterated)) {
-      return transliterated;
-    }
-    
-    // Otherwise, keep original (n8n/SerpApi will handle)
-    return normalized;
-  }
-  
-  // Already Latin/English - return as-is
-  return normalized;
 }
 
 /**
  * Classify n8n response into structured outcome.
  * 
- * Phase 2 Patch: Enforce consistency rules between status and errorCode.
+ * Enhanced with NO_RESULTS detection and customer notification data.
  * 
  * Rules:
- * - success_with_results / success_empty: errorCode/errorMessage must be null
- * - failed: errorCode is required
- * - disabled: errorCode must be "DISABLED"
+ * - success_with_results: success + resultsCount > 0 + urlsCount > 0
+ * - no_results: success but resultsCount === 0 OR urlsCount === 0
+ * - failed: !success (timeout, network, invalid response, etc.)
+ * - disabled: n8n is disabled (handled separately)
  * 
  * @param {Object} n8nResponse - Response from n8n client
  * @param {string} [requestId] - Request ID
  * @param {number} totalDurationMs - Total duration from start
+ * @param {Object} normalized - Normalized payload (searchline, car_type)
  * @returns {Object} Classified outcome
  */
-function classifyOutcome(n8nResponse, requestId, totalDurationMs) {
+function classifyOutcome(n8nResponse, requestId, totalDurationMs, normalized) {
   const timestamp = new Date().toISOString();
+  const resultsCount = n8nResponse.results?.length || 0;
+  const urls = (n8nResponse.results || []).map(r => r.url).filter(Boolean);
+  const urlsCount = urls.length;
   
-  // Failed case
+  // Base meta object
+  const meta = {
+    requestId: requestId || undefined,
+    durationMs: totalDurationMs,
+    attempts: n8nResponse.meta?.attempts || 0,
+    timestamp,
+  };
+  
+  // Failed case (timeout, network, invalid response, etc.)
   if (!n8nResponse.success) {
     return {
       status: 'failed',
       results: [],
-      errorCode: n8nResponse.errorCode || 'UNKNOWN', // Ensure errorCode exists
+      urls: [],
+      resultsCount: 0,
+      errorCode: n8nResponse.errorCode || 'UNKNOWN',
       errorMessage: n8nResponse.errorMessage || null,
-      meta: {
-        requestId: requestId || undefined,
-        durationMs: totalDurationMs,
-        attempts: n8nResponse.meta?.attempts || 0,
-        timestamp,
-      },
+      normalized,
+      customerNotified: true,
+      customerMessageKey: 'NO_RESULTS_HUMAN_FOLLOWUP',
+      customerMessageText: 'No hemos encontrado el articulo deseado para tu auto pero un agente humano lo buscara a mano para ti. Aguarda unos minutos por favor.',
+      meta,
     };
   }
   
-  // Success with results
-  if (n8nResponse.results && n8nResponse.results.length > 0) {
+  // NO_RESULTS case (success but no results or no URLs)
+  if (resultsCount === 0 || urlsCount === 0) {
     return {
-      status: 'success_with_results',
-      results: n8nResponse.results.slice(0, 3), // Max 3 results
-      errorCode: null, // Phase 2 Patch: Explicit null for success
+      status: 'no_results',
+      results: n8nResponse.results || [],
+      urls,
+      resultsCount,
+      errorCode: null,
       errorMessage: null,
-      meta: {
-        requestId: requestId || undefined,
-        durationMs: totalDurationMs,
-        attempts: n8nResponse.meta?.attempts || 1,
-        timestamp,
-      },
+      normalized,
+      customerNotified: true,
+      customerMessageKey: 'NO_RESULTS_HUMAN_FOLLOWUP',
+      customerMessageText: 'No hemos encontrado el articulo deseado para tu auto pero un agente humano lo buscara a mano para ti. Aguarda unos minutos por favor.',
+      meta,
     };
   }
   
-  // Success but empty results
+  // Success with results and URLs
   return {
-    status: 'success_empty',
-    results: [],
-    errorCode: null, // Phase 2 Patch: Explicit null for success
+    status: 'success_with_results',
+    results: n8nResponse.results.slice(0, 3), // Max 3 results
+    urls: urls.slice(0, 3),
+    resultsCount: Math.min(resultsCount, 3),
+    errorCode: null,
     errorMessage: null,
-    meta: {
-      requestId: requestId || undefined,
-      durationMs: totalDurationMs,
-      attempts: n8nResponse.meta?.attempts || 1,
-      timestamp,
-    },
+    normalized,
+    customerNotified: false,
+    customerMessageKey: null,
+    customerMessageText: null,
+    meta,
   };
 }
-
-export default {
-  executePreHandoff,
-};
-
