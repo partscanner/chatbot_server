@@ -19,6 +19,10 @@ let warningLogged = false;
 
 export function studioAuth(req, res, next) {
   const configuredSecret = config.studio.webhookSecret;
+  const providedSecret = req.headers['x-studio-secret'];
+
+  // Log authentication attempt details (sanitized)
+  console.log(`[StudioAuth] Auth check - Secret configured: ${!!configuredSecret}, Header present: ${!!providedSecret}`);
 
   // If no secret configured, allow request but log warning (once)
   if (!configuredSecret) {
@@ -30,10 +34,9 @@ export function studioAuth(req, res, next) {
   }
 
   // Secret is configured, require authentication
-  const providedSecret = req.headers['x-studio-secret'];
-
   if (!providedSecret) {
     console.warn(`⚠️  [StudioWebhook] Unauthorized access attempt - missing X-Studio-Secret header`);
+    console.warn(`[StudioAuth] Request from IP: ${req.ip}, Path: ${req.path}`);
     return res.status(403).json({
       success: false,
       error: 'Forbidden: Invalid studio secret',
@@ -43,6 +46,7 @@ export function studioAuth(req, res, next) {
 
   if (providedSecret !== configuredSecret) {
     console.warn(`⚠️  [StudioWebhook] Unauthorized access attempt - invalid X-Studio-Secret`);
+    console.warn(`[StudioAuth] Request from IP: ${req.ip}, Path: ${req.path}`);
     return res.status(403).json({
       success: false,
       error: 'Forbidden: Invalid studio secret',

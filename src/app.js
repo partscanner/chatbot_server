@@ -14,6 +14,16 @@ import { corsMiddleware } from './config/cors.js';
 const app = express();
 
 // ============================================================================
+// Trust Proxy Configuration
+// ============================================================================
+// CRITICAL: Must be set BEFORE any rate limiting middleware
+// Render (and other reverse proxies) set X-Forwarded-For header
+// express-rate-limit v8+ requires trust proxy to be enabled when this header is present
+// Setting: 1 = trust first hop (Render's proxy)
+// Impact: Enables req.ip to work correctly behind reverse proxy
+app.set('trust proxy', 1);
+
+// ============================================================================
 // Phase 3/4: API_BASE_PATH Support
 // ============================================================================
 // Allows mounting all routes under a prefix (e.g., /dev, /staging)

@@ -63,6 +63,12 @@ const studioLimiter = rateLimit({
       handoff: false
     });
   },
+  // Log rate limit key generation for debugging
+  keyGenerator: (req) => {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    console.log(`[StudioRateLimit] Generated key for IP: ${ip} (X-Forwarded-For: ${req.headers['x-forwarded-for'] || 'none'})`);
+    return ip;
+  },
   // Skip successful requests from rate limit counting (optional, commented out for now)
   // skipSuccessfulRequests: false,
   // Skip failed requests from rate limit counting (optional, commented out for now)
