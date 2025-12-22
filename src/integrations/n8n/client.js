@@ -128,16 +128,36 @@ async function executeRequest(webhookUrl, authToken, payload, requestId, timeout
     
     clearTimeout(timeoutId);
     
+    // Extract response metadata
+    const status = response.status;
+    const contentType = response.headers.get('content-type') || 'unknown';
+    
+    // Get raw text first (for better error reporting)
+    const rawText = await response.text();
+    const bodyPrefix = rawText.substring(0, 200);
+    
+    console.log(`[N8N] Response metadata: status=${status}, content-type=${contentType}, bodyPrefix="${bodyPrefix}"`);
+    
     // Check HTTP status
     if (!response.ok) {
-      throw new Error(`n8n webhook returned HTTP ${response.status}: ${response.statusText}`);
+      console.error(`[N8N] ❌ HTTP error ${status}: ${response.statusText}. Body: ${bodyPrefix}`);
+      throw new Error(`n8n webhook returned HTTP ${status}: ${response.statusText}`);
     }
     
-    // Parse JSON
+    // Sanitize and parse JSON
     let data;
     try {
-      data = await response.json();
+      // Strip leading `=` if present (n8n workflow misconfiguration)
+      let sanitizedText = rawText;
+      if (sanitizedText.trim().startsWith('=')) {
+        console.log(`[N8N] ⚠️  Response starts with '=' - stripping it`);
+        sanitizedText = sanitizedText.trim().substring(1);
+      }
+      
+      data = JSON.parse(sanitizedText);
     } catch (parseError) {
+      console.error(`[N8N] ❌ JSON parse error: ${parseError.message}`);
+      console.error(`[N8N] Raw text (first 500 chars): ${rawText.substring(0, 500)}`);
       throw new Error(`Invalid JSON response from n8n: ${parseError.message}`);
     }
     

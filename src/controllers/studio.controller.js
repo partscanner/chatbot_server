@@ -183,6 +183,26 @@ export function normalizeStudioPayload(body) {
  * @param {string|null} params.handoffMessage - Message for human agent (if handoff)
  * @returns {object} Studio response object
  */
+/**
+ * Build Studio response in expected format.
+ * 
+ * CRITICAL: Studio MUST send `reply` to customer BEFORE handoff.
+ * If Studio ignores `reply` when `handoff=true`, the NO_RESULTS message
+ * will not reach the customer.
+ * 
+ * Response format:
+ * {
+ *   handoff: boolean,         // Whether to transfer to human agent
+ *   reply: string,            // MUST be sent to customer (even when handoff=true)
+ *   handoff_message: string   // Additional message for agent (optional)
+ * }
+ * 
+ * @param {object} params
+ * @param {boolean} params.handoff - Whether handoff is needed
+ * @param {string} params.reply - Customer-facing message (ALWAYS send this)
+ * @param {string|null} params.handoffMessage - Agent-facing message
+ * @returns {object} Studio-compatible response
+ */
 export function buildStudioResponse({ handoff, reply, handoffMessage }) {
   return {
     handoff: Boolean(handoff),
@@ -239,6 +259,13 @@ async function handleStudioBotWebhookCore(payload, res, requestId) {
     console.log(`[StudioWebhook][rid:${rid}]    Reply: "${response.reply.substring(0, 100)}${response.reply.length > 100 ? '...' : ''}"`);
     if (response.handoff_message) {
       console.log(`[StudioWebhook][rid:${rid}]    Handoff message: "${response.handoff_message.substring(0, 100)}..."`);
+    }
+    
+    // CRITICAL: If handoff=true, Studio MUST send `reply` to customer BEFORE handoff
+    if (response.handoff && response.reply) {
+      console.log(`[StudioWebhook][rid:${rid}] ⚠️  CRITICAL: handoff=YES + reply present`);
+      console.log(`[StudioWebhook][rid:${rid}] 📢 Studio MUST send this reply to customer BEFORE handoff!`);
+      console.log(`[StudioWebhook][rid:${rid}] 📢 Reply text: "${response.reply}"`);
     }
     
     // Return JSON response in Studio-expected format
