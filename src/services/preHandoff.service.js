@@ -52,14 +52,13 @@ export async function executePreHandoff(user, partDescription, requestId = null)
     };
   }
   
-  // Build n8n request payload
+  // Build n8n request payload (legacy format)
   const payload = buildN8nPayload(user, partDescription, requestId);
   
-  console.log(`[PreHandoff][rid:${rid}] Calling n8n with payload:`, {
-    vehicle: payload.vehicle,
-    part: payload.part,
-    language: payload.language,
-  });
+  console.log(`[PreHandoff][rid:${rid}] 🚀 Calling n8n webhook:`);
+  console.log(`[PreHandoff][rid:${rid}]    URL: ${config.n8n.webhookUrl}`);
+  console.log(`[PreHandoff][rid:${rid}]    Payload: ${JSON.stringify(payload)}`);
+  console.log(`[PreHandoff][rid:${rid}]    Auth: ${config.n8n.authToken ? '***configured***' : 'none'}`);
   
   // Call n8n (never throws, always returns normalized response)
   const n8nResponse = await searchParts(payload, requestId);
@@ -83,30 +82,107 @@ export async function executePreHandoff(user, partDescription, requestId = null)
 /**
  * Build n8n request payload from user data.
  * 
+ * LEGACY PAYLOAD CONTRACT for n8n workflow compatibility:
+ * {
+ *   searchline: "<EN normalized part query>",
+ *   car_type: "<EN normalized Make Model Year>",
+ *   language: "<optional>"
+ * }
+ * 
  * @param {Object} user - User model
  * @param {string} partDescription - Part description
  * @param {string} [requestId] - Request ID
- * @returns {Object} n8n payload
+ * @returns {Object} n8n payload (legacy format)
  */
 function buildN8nPayload(user, partDescription, requestId) {
   // Extract vehicle info from user's last vehicle (if available)
-  const vehicle = {
-    make: user.lastVehicle?.make || 'UNKNOWN',
-    model: user.lastVehicle?.model || 'UNKNOWN',
-    year: user.lastVehicle?.year,
+  const make = user.lastVehicle?.make || 'UNKNOWN';
+  const model = user.lastVehicle?.model || 'UNKNOWN';
+  const year = user.lastVehicle?.year;
+  
+  // Normalize part description to English (basic transliteration/normalization)
+  // For now, send as-is since n8n can handle Hebrew/English
+  // TODO: Add proper translation service integration if needed
+  const searchline = normalizeToEnglish(partDescription.trim());
+  
+  // Build car_type as "Make Model Year" string
+  let carType = `${make} ${model}`;
+  if (year) {
+    carType += ` ${year}`;
+  }
+  carType = normalizeToEnglish(carType);
+  
+  // Build legacy payload for n8n workflow
+  return {
+    searchline,
+    car_type: carType,
+    language: user.language || 'he'
+  };
+}
+
+/**
+ * Normalize text to English for n8n/SerpApi compatibility.
+ * 
+ * Basic normalization:
+ * - If text is already Latin/English, return as-is
+ * - If text contains Hebrew/non-Latin, attempt basic transliteration
+ * - For now, we pass through as-is since Amazon/eBay search handles various languages
+ * 
+ * @param {string} text - Text to normalize
+ * @returns {string} Normalized text
+ */
+function normalizeToEnglish(text) {
+  if (!text || typeof text !== 'string') {
+    return '';
+  }
+  
+  // Trim and clean
+  let normalized = text.trim();
+  
+  // Basic Hebrew transliteration map (common auto parts terms)
+  const hebrewToEnglishMap = {
+    'בלם': 'brake',
+    'בלמים': 'brakes',
+    'דיסק': 'disc',
+    'רפידות': 'pads',
+    'רפידה': 'pad',
+    'שמן': 'oil',
+    'מנוע': 'engine',
+    'גלגל': 'wheel',
+    'צמיג': 'tire',
+    'מצבר': 'battery',
+    'פילטר': 'filter',
+    'אוויר': 'air',
+    'דלת': 'door',
+    'פגוש': 'bumper',
+    'מראה': 'mirror',
+    'חלון': 'window',
+    'פנס': 'light',
+    'מנעול': 'lock'
   };
   
-  // Build payload
-  return {
-    vehicle,
-    part: partDescription.trim(),
-    language: user.language || 'he',
-    metadata: {
-      requestId: requestId || undefined,
-      phone: user.phone,
-      plate: user.lastPlate,
-    },
-  };
+  // Check if text contains Hebrew characters
+  const hasHebrew = /[\u0590-\u05FF]/.test(normalized);
+  
+  if (hasHebrew) {
+    // Attempt basic word-by-word replacement
+    let transliterated = normalized;
+    for (const [hebrew, english] of Object.entries(hebrewToEnglishMap)) {
+      const regex = new RegExp(hebrew, 'gi');
+      transliterated = transliterated.replace(regex, english);
+    }
+    
+    // If we successfully replaced some terms, use transliterated version
+    if (transliterated !== normalized && !/[\u0590-\u05FF]/.test(transliterated)) {
+      return transliterated;
+    }
+    
+    // Otherwise, keep original (n8n/SerpApi will handle)
+    return normalized;
+  }
+  
+  // Already Latin/English - return as-is
+  return normalized;
 }
 
 /**

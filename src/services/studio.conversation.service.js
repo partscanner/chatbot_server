@@ -417,7 +417,14 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
   // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
   let conversationId = null;
   try {
-    const conversation = await createHandoffConversation(user, partDescription, agentSummary, requestId);
+    const handoffResult = await createHandoffConversation(user, partDescription, agentSummary, requestId);
+    
+    // Guard: Ensure handoffResult exists and has conversation
+    if (!handoffResult || !handoffResult.conversation) {
+      throw new Error('createHandoffConversation returned invalid result');
+    }
+    
+    const conversation = handoffResult.conversation;
     conversationId = conversation._id.toString();
     console.log(`[StudioConvo][rid:${rid}] ✅ Handoff conversation created: ${conversationId}`);
     
@@ -576,7 +583,14 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
   let conversationId = null;
   try {
-    const conversation = await createHandoffConversation(user, partDescription, agentSummary, requestId);
+    const handoffResult = await createHandoffConversation(user, partDescription, agentSummary, requestId);
+    
+    // Guard: Ensure handoffResult exists and has conversation
+    if (!handoffResult || !handoffResult.conversation) {
+      throw new Error('createHandoffConversation returned invalid result');
+    }
+    
+    const conversation = handoffResult.conversation;
     conversationId = conversation._id.toString();
     console.log(`[StudioConvo][rid:${rid}] ✅ Handoff conversation created: ${conversationId}`);
     
