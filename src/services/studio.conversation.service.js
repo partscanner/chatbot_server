@@ -16,11 +16,41 @@ import User from '../models/User.js';
 import Session from '../models/Session.js';
 import Message from '../models/Message.js';
 import PartRequest from '../models/PartRequest.js';
+import Conversation from '../models/Conversation.js';
 import { getMessage } from '../i18n/index.js';
 import { fetchVehicleByPlate } from './vehicle.service.js';
 import { isValidIsraeliPlate } from '../utils/licensePlate.js';
 import { createHandoffConversation, handleHumanModeMessage } from './human.handoff.service.js';
 import { notifyNewPartRequest } from './notification.service.js';
+import { shortId } from '../utils/requestId.js';
+import { executePreHandoff } from './preHandoff.service.js';
+import { formatN8nResults, hasResults } from '../utils/formatN8nResults.js';
+import { emitPreHandoffResult } from './socket.service.js';
+
+/**
+ * Build agent summary line for automation status.
+ * Phase 2 Patch: Add fallback visibility for agents.
+ * Phase 3: Make explicit whether user received auto-results.
+ * 
+ * @param {Object} preHandoffResult - Pre-handoff automation result
+ * @returns {string} Agent-visible automation status line
+ */
+function buildAutomationStatusLine(preHandoffResult) {
+  const { status, results, errorCode } = preHandoffResult;
+  
+  switch (status) {
+    case 'success_with_results':
+      return `Automation: success_with_results (sent_to_user=YES, count=${results?.length || 0})`;
+    case 'success_empty':
+      return `Automation: success_empty (sent_to_user=NO)`;
+    case 'failed':
+      return `Automation: failed (${errorCode || 'UNKNOWN'}) (sent_to_user=NO)`;
+    case 'disabled':
+      return `Automation: disabled (sent_to_user=NO)`;
+    default:
+      return `Automation: unknown (${status}) (sent_to_user=NO)`;
+  }
+}
 
 /**
  * Appends the restart hint to user-facing replies.
@@ -329,15 +359,17 @@ export async function handleAwaitingPlate(user, messageBody) {
  * Handles the "awaiting_part_for_saved_car" state.
  * @param {object} user - User document
  * @param {string} messageBody - Incoming message text
+ * @param {string} requestId - Request correlation ID (optional)
  * @returns {Promise<object>} Response with reply, handoff, handoff_message
  */
-export async function handleAwaitingPartForSavedCar(user, messageBody) {
-  console.log(`[StudioConvo] handleAwaitingPartForSavedCar - user: ${user.phone}`);
+export async function handleAwaitingPartForSavedCar(user, messageBody, requestId = null) {
+  const rid = requestId ? shortId(requestId) : '????????';
+  console.log(`[StudioConvo][rid:${rid}] handleAwaitingPartForSavedCar - user: ${user.phone}`);
   
   const partDescription = messageBody.trim();
   
   if (!partDescription || partDescription.length === 0) {
-    console.log(`[StudioConvo] Empty part description`);
+    console.log(`[StudioConvo][rid:${rid}] Empty part description`);
     
     // Empty description, ask again
     const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
@@ -350,26 +382,66 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
     };
   }
   
-  console.log(`[StudioConvo] Part description received: "${partDescription}"`);
+  console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
   
-  // Customer-facing message (WhatsApp user sees this) - using i18n
-  const customerReply = getMessage(user.language || 'he', 'partReceived', {});
+  // Phase 2: Execute pre-handoff automation (n8n) BEFORE creating handoff conversation
+  console.log(`[StudioConvo][rid:${rid}] 🔄 Executing pre-handoff automation (n8n)...`);
+  const preHandoffResult = await executePreHandoff(user, partDescription, requestId);
+  console.log(`[StudioConvo][rid:${rid}] 🔄 Pre-handoff result: ${preHandoffResult.status}`);
   
-  // No longer generating formatted agentSummary - frontend will build panel from raw fields
-  const agentSummary = null;
+  // Phase 2 Patch: Build agent summary with automation status for fallback visibility
+  const automationStatusLine = buildAutomationStatusLine(preHandoffResult);
+  const agentSummary = automationStatusLine;
   
   const vehicle = user.lastVehicle || {};
   
-  console.log(`[StudioConvo] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo] 🤝 Creating handoff conversation for agent dashboard`);
+  // Build customer reply based on n8n results
+  let customerReply;
   
-  // Create handoff conversation for agent dashboard
+  if (hasResults(preHandoffResult.results)) {
+    // n8n returned results - format them for WhatsApp
+    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results`);
+    const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
+    const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
+    customerReply = `${formattedResults}\n\n${ackMessage}`;
+  } else {
+    // No results (disabled/failed/empty) - use neutral acknowledgment
+    console.log(`[StudioConvo][rid:${rid}] ℹ️  No n8n results (status: ${preHandoffResult.status})`);
+    customerReply = getMessage(user.language || 'he', 'partReceivedNeutral', {});
+  }
+  
+  console.log(`[StudioConvo][rid:${rid}] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
+  console.log(`[StudioConvo][rid:${rid}] 🤝 Creating handoff conversation for agent dashboard`);
+  
+  // Create handoff conversation for agent dashboard (ALWAYS happens, even if n8n failed)
   // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
+  let conversationId = null;
   try {
-    await createHandoffConversation(user, partDescription, agentSummary);
-    console.log(`[StudioConvo] ✅ Handoff conversation created for agent dashboard`);
+    const conversation = await createHandoffConversation(user, partDescription, agentSummary, requestId);
+    conversationId = conversation._id.toString();
+    console.log(`[StudioConvo][rid:${rid}] ✅ Handoff conversation created: ${conversationId}`);
+    
+    // Phase 2: Persist pre-handoff result to conversation
+    conversation.preHandoff = {
+      n8n: preHandoffResult
+    };
+    
+    // Phase 3: Set derived automation flags for easy agent dashboard filtering
+    conversation.automation = {
+      n8nStatus: preHandoffResult.status,
+      autoResultsSent: preHandoffResult.status === 'success_with_results',
+      failure: preHandoffResult.status === 'failed'
+    };
+    
+    await conversation.save();
+    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result persisted to conversation`);
+    
+    // Phase 2: Emit pre-handoff result to agent dashboard
+    emitPreHandoffResult(conversationId, preHandoffResult, requestId);
+    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result emitted to agents`);
+    
   } catch (error) {
-    console.error(`[StudioConvo] Error creating handoff conversation:`, error);
+    console.error(`[StudioConvo][rid:${rid}] ❌ Error creating handoff conversation:`, error);
     // Don't fail the whole flow, just log
   }
   
@@ -446,15 +518,17 @@ export async function handleAwaitingPartForSavedCar(user, messageBody) {
  * Handles the "awaiting_part_for_new_car" state.
  * @param {object} user - User document
  * @param {string} messageBody - Incoming message text
+ * @param {string} requestId - Request correlation ID (optional)
  * @returns {Promise<object>} Response with reply, handoff, handoff_message
  */
-export async function handleAwaitingPartForNewCar(user, messageBody) {
-  console.log(`[StudioConvo] handleAwaitingPartForNewCar - user: ${user.phone}`);
+export async function handleAwaitingPartForNewCar(user, messageBody, requestId = null) {
+  const rid = requestId ? shortId(requestId) : '????????';
+  console.log(`[StudioConvo][rid:${rid}] handleAwaitingPartForNewCar - user: ${user.phone}`);
   
   const partDescription = messageBody.trim();
   
   if (!partDescription || partDescription.length === 0) {
-    console.log(`[StudioConvo] Empty part description`);
+    console.log(`[StudioConvo][rid:${rid}] Empty part description`);
     
     // Empty description, ask again
     const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
@@ -467,26 +541,66 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
     };
   }
   
-  console.log(`[StudioConvo] Part description received: "${partDescription}"`);
+  console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
   
-  // Customer-facing message (WhatsApp user sees this) - using i18n
-  const customerReply = getMessage(user.language || 'he', 'partReceived', {});
+  // Phase 2: Execute pre-handoff automation (n8n) BEFORE creating handoff conversation
+  console.log(`[StudioConvo][rid:${rid}] 🔄 Executing pre-handoff automation (n8n)...`);
+  const preHandoffResult = await executePreHandoff(user, partDescription, requestId);
+  console.log(`[StudioConvo][rid:${rid}] 🔄 Pre-handoff result: ${preHandoffResult.status}`);
   
-  // No longer generating formatted agentSummary - frontend will build panel from raw fields
-  const agentSummary = null;
+  // Phase 2 Patch: Build agent summary with automation status for fallback visibility
+  const automationStatusLine = buildAutomationStatusLine(preHandoffResult);
+  const agentSummary = automationStatusLine;
   
   const vehicle = user.lastVehicle || {};
   
-  console.log(`[StudioConvo] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo] 🤝 Creating handoff conversation for agent dashboard`);
+  // Build customer reply based on n8n results
+  let customerReply;
   
-  // Create handoff conversation for agent dashboard
+  if (hasResults(preHandoffResult.results)) {
+    // n8n returned results - format them for WhatsApp
+    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results`);
+    const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
+    const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
+    customerReply = `${formattedResults}\n\n${ackMessage}`;
+  } else {
+    // No results (disabled/failed/empty) - use neutral acknowledgment
+    console.log(`[StudioConvo][rid:${rid}] ℹ️  No n8n results (status: ${preHandoffResult.status})`);
+    customerReply = getMessage(user.language || 'he', 'partReceivedNeutral', {});
+  }
+  
+  console.log(`[StudioConvo][rid:${rid}] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
+  console.log(`[StudioConvo][rid:${rid}] 🤝 Creating handoff conversation for agent dashboard`);
+  
+  // Create handoff conversation for agent dashboard (ALWAYS happens, even if n8n failed)
   // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
+  let conversationId = null;
   try {
-    await createHandoffConversation(user, partDescription, agentSummary);
-    console.log(`[StudioConvo] ✅ Handoff conversation created for agent dashboard`);
+    const conversation = await createHandoffConversation(user, partDescription, agentSummary, requestId);
+    conversationId = conversation._id.toString();
+    console.log(`[StudioConvo][rid:${rid}] ✅ Handoff conversation created: ${conversationId}`);
+    
+    // Phase 2: Persist pre-handoff result to conversation
+    conversation.preHandoff = {
+      n8n: preHandoffResult
+    };
+    
+    // Phase 3: Set derived automation flags for easy agent dashboard filtering
+    conversation.automation = {
+      n8nStatus: preHandoffResult.status,
+      autoResultsSent: preHandoffResult.status === 'success_with_results',
+      failure: preHandoffResult.status === 'failed'
+    };
+    
+    await conversation.save();
+    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result persisted to conversation`);
+    
+    // Phase 2: Emit pre-handoff result to agent dashboard
+    emitPreHandoffResult(conversationId, preHandoffResult, requestId);
+    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result emitted to agents`);
+    
   } catch (error) {
-    console.error(`[StudioConvo] Error creating handoff conversation:`, error);
+    console.error(`[StudioConvo][rid:${rid}] ❌ Error creating handoff conversation:`, error);
     // Don't fail the whole flow, just log
   }
   
@@ -567,24 +681,26 @@ export async function handleAwaitingPartForNewCar(user, messageBody) {
  * @param {string} messageBody - Incoming message text
  * @returns {Promise<object>} Response object with reply, handoff, handoff_message
  */
-export async function handleStudioMessage(phone, messageBody) {
+export async function handleStudioMessage(phone, messageBody, requestId = null) {
+  const rid = requestId ? shortId(requestId) : '????????';
+  
   try {
-    console.log(`[StudioConvo] ============================================================`);
-    console.log(`[StudioConvo] handleStudioMessage - ENTRY POINT`);
-    console.log(`[StudioConvo] Processing message from ${phone}`);
-    console.log(`[StudioConvo] Message text received: "${messageBody}"`);
-    console.log(`[StudioConvo] Message length: ${messageBody ? messageBody.length : 'N/A'}`);
-    console.log(`[StudioConvo] Message type: ${typeof messageBody}`);
-    console.log(`[StudioConvo] ============================================================`);
+    console.log(`[StudioConvo][rid:${rid}] ============================================================`);
+    console.log(`[StudioConvo][rid:${rid}] handleStudioMessage - ENTRY POINT`);
+    console.log(`[StudioConvo][rid:${rid}] Processing message from ${phone}`);
+    console.log(`[StudioConvo][rid:${rid}] Message text received: "${messageBody}"`);
+    console.log(`[StudioConvo][rid:${rid}] Message length: ${messageBody ? messageBody.length : 'N/A'}`);
+    console.log(`[StudioConvo][rid:${rid}] Message type: ${typeof messageBody}`);
+    console.log(`[StudioConvo][rid:${rid}] ============================================================`);
     
     // Load or create user
     const user = await loadOrCreateUser(phone);
     
-    console.log(`[StudioConvo] User loaded - phone: ${user.phone}`);
-    console.log(`[StudioConvo] User current state: ${user.state}`);
-    console.log(`[StudioConvo] User current mode: ${user.mode || 'bot'}`);
-    console.log(`[StudioConvo] User lastPlate: ${user.lastPlate || 'none'}`);
-    console.log(`[StudioConvo] User lastVehicle: ${user.lastVehicle ? JSON.stringify(user.lastVehicle) : 'none'}`);
+    console.log(`[StudioConvo][rid:${rid}] User loaded - phone: ${user.phone}`);
+    console.log(`[StudioConvo][rid:${rid}] User current state: ${user.state}`);
+    console.log(`[StudioConvo][rid:${rid}] User current mode: ${user.mode || 'bot'}`);
+    console.log(`[StudioConvo][rid:${rid}] User lastPlate: ${user.lastPlate || 'none'}`);
+    console.log(`[StudioConvo][rid:${rid}] User lastVehicle: ${user.lastVehicle ? JSON.stringify(user.lastVehicle) : 'none'}`);
     
     // Global reset command check: "חדש" or "New" (case-insensitive)
     // IMPORTANT: Check this BEFORE human mode, so users can reset from human mode
@@ -593,10 +709,10 @@ export async function handleStudioMessage(phone, messageBody) {
     const isResetCommand = lower === 'new' || lower === 'חדש';
     
     if (isResetCommand) {
-      console.log(`[StudioConvo] 🔄 Global reset command detected: "${rawText}"`);
-      console.log(`[StudioConvo] Resetting user state from "${user.state}" to "idle"`);
-      console.log(`[StudioConvo] Resetting user mode from "${user.mode}" to "bot"`);
-      console.log(`[StudioConvo] Clearing lastPlate and lastVehicle`);
+      console.log(`[StudioConvo][rid:${rid}] 🔄 Global reset command detected: "${rawText}"`);
+      console.log(`[StudioConvo][rid:${rid}] Resetting user state from "${user.state}" to "idle"`);
+      console.log(`[StudioConvo][rid:${rid}] Resetting user mode from "${user.mode}" to "bot"`);
+      console.log(`[StudioConvo][rid:${rid}] Clearing lastPlate and lastVehicle`);
       
       // Reset state to idle, return to bot mode, and clear vehicle data
       user.state = 'idle';
@@ -644,18 +760,19 @@ export async function handleStudioMessage(phone, messageBody) {
         // Continue with bot flow (will be handled by the switch statement below)
       } else {
         // User has an open conversation, route to human handoff
-        console.log(`[StudioConvo] Open conversation found: ${openConversation._id}, routing to agent`);
-        console.log(`[StudioConvo] 💬 Passing message to handleHumanModeMessage: "${messageBody}"`);
+        console.log(`[StudioConvo][rid:${rid}] Open conversation found: ${openConversation._id}, routing to agent`);
+        console.log(`[StudioConvo][rid:${rid}] 💬 Passing message to handleHumanModeMessage: "${messageBody}"`);
         
-        const humanModeResponse = await handleHumanModeMessage(user, messageBody);
+        const humanModeResponse = await handleHumanModeMessage(user, messageBody, requestId);
         
-        console.log(`[StudioConvo] ✅ Human mode response - reply: "${humanModeResponse.reply}", handoff: ${humanModeResponse.handoff}, handoff_message: ${humanModeResponse.handoff_message ? 'present' : 'null'}`);
+        console.log(`[StudioConvo][rid:${rid}] ✅ Human mode response - reply: "${humanModeResponse.reply}", handoff: ${humanModeResponse.handoff}, handoff_message: ${humanModeResponse.handoff_message ? 'present' : 'null'}`);
         
         return humanModeResponse;
       }
     }
     
     // Route to appropriate handler based on state
+    console.log(`[StudioConvo][rid:${rid}] Routing to state handler: ${user.state}`);
     let result;
     
     switch (user.state) {
@@ -672,15 +789,15 @@ export async function handleStudioMessage(phone, messageBody) {
         break;
       
       case 'awaiting_part_for_saved_car':
-        result = await handleAwaitingPartForSavedCar(user, messageBody);
+        result = await handleAwaitingPartForSavedCar(user, messageBody, requestId);
         break;
       
       case 'awaiting_part_for_new_car':
-        result = await handleAwaitingPartForNewCar(user, messageBody);
+        result = await handleAwaitingPartForNewCar(user, messageBody, requestId);
         break;
       
       default:
-        console.warn(`[StudioConvo] Unknown state: ${user.state}, resetting to idle`);
+        console.warn(`[StudioConvo][rid:${rid}] Unknown state: ${user.state}, resetting to idle`);
         user.state = 'idle';
         await user.save();
         result = await handleIdle(user, messageBody);
@@ -696,7 +813,8 @@ export async function handleStudioMessage(phone, messageBody) {
     return result;
     
   } catch (error) {
-    console.error(`[StudioConvo] Error in handleStudioMessage:`, error);
+    const rid = requestId ? shortId(requestId) : '????????';
+    console.error(`[StudioConvo][rid:${rid}] Error in handleStudioMessage:`, error);
     
     // Return safe fallback response
     return {

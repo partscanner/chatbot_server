@@ -9,6 +9,7 @@ import Conversation from '../models/Conversation.js';
 import ConversationMessage from '../models/ConversationMessage.js';
 import User from '../models/User.js';
 import { emitConversationNew, emitConversationUpdated, emitMessageNew } from './socket.service.js';
+import { shortId } from '../utils/requestId.js';
 
 /**
  * Create or update conversation and message when handoff occurs
@@ -17,12 +18,15 @@ import { emitConversationNew, emitConversationUpdated, emitMessageNew } from './
  * @param {object} user - User document
  * @param {string} messageBody - The message that triggered handoff
  * @param {string} handoffMessage - Summary for agent (from bot)
+ * @param {string} requestId - Request correlation ID (optional)
  * @returns {Promise<{conversation, message}>}
  */
-export async function createHandoffConversation(user, messageBody, handoffMessage) {
+export async function createHandoffConversation(user, messageBody, handoffMessage, requestId = null) {
+  const rid = requestId ? shortId(requestId) : '????????';
+  
   try {
-    console.log(`[HumanHandoff] Creating handoff conversation for user: ${user.phone}`);
-    console.log(`[HumanHandoff] 💬 Part description (will be stored as partDescription): "${messageBody}"`);
+    console.log(`[HumanHandoff][rid:${rid}] Creating handoff conversation for user: ${user.phone}`);
+    console.log(`[HumanHandoff][rid:${rid}] 💬 Part description (will be stored as partDescription): "${messageBody}"`);
 
     // Set user to human mode
     user.mode = 'human';
@@ -53,14 +57,14 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
         partDescription: messageBody // The part request text
       });
 
-      console.log(`[HumanHandoff] ✅ New conversation created: ${conversation._id}`);
-      console.log(`[HumanHandoff] 📊 Set workflowStatus='new', lastMessageDirection='inbound', unreadCount=1`);
+      console.log(`[HumanHandoff][rid:${rid}] ✅ New conversation created: ${conversation._id}`);
+      console.log(`[HumanHandoff][rid:${rid}] 📊 Set workflowStatus='new', lastMessageDirection='inbound', unreadCount=1`);
 
       // Emit Socket.IO event for new conversation
       emitConversationNew(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
         .populate('assignedAgent', '_id name email role')
-        .lean());
+        .lean(), requestId);
     } else {
       // Update existing conversation with inbound message
       conversation.lastMessageAt = now;
@@ -81,14 +85,14 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       
       await conversation.save();
 
-      console.log(`[HumanHandoff] Updated existing conversation: ${conversation._id}`);
-      console.log(`[HumanHandoff] 📊 Set lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}, workflowStatus=${conversation.workflowStatus}`);
+      console.log(`[HumanHandoff][rid:${rid}] Updated existing conversation: ${conversation._id}`);
+      console.log(`[HumanHandoff][rid:${rid}] 📊 Set lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}, workflowStatus=${conversation.workflowStatus}`);
 
       // Emit Socket.IO event for updated conversation
       emitConversationUpdated(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
         .populate('assignedAgent', '_id name email role')
-        .lean());
+        .lean(), requestId);
     }
 
     // Create message record
@@ -99,20 +103,21 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
       userId: user._id
     });
 
-    console.log(`[HumanHandoff] Message created: ${message._id}`);
+    console.log(`[HumanHandoff][rid:${rid}] Message created: ${message._id}`);
 
     // Emit Socket.IO event for new message
     emitMessageNew(
       conversation._id.toString(),
       await ConversationMessage.findById(message._id)
         .populate('userId', 'phone')
-        .lean()
+        .lean(),
+      requestId
     );
 
     return { conversation, message };
 
   } catch (error) {
-    console.error('[HumanHandoff] Error creating handoff conversation:', error);
+    console.error(`[HumanHandoff][rid:${rid}] Error creating handoff conversation:`, error);
     throw error;
   }
 }
@@ -123,13 +128,16 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
  * 
  * @param {object} user - User document
  * @param {string} messageBody - Incoming message text
+ * @param {string} requestId - Request correlation ID (optional)
  * @returns {Promise<object>} Response with reply, handoff, handoff_message
  */
-export async function handleHumanModeMessage(user, messageBody) {
+export async function handleHumanModeMessage(user, messageBody, requestId = null) {
+  const rid = requestId ? shortId(requestId) : '????????';
+  
   try {
-    console.log(`[HumanHandoff] Handling message in human mode for user: ${user.phone}`);
-    console.log(`[HumanHandoff] 💬 Incoming message text: "${messageBody}"`);
-    console.log(`[HumanHandoff] 💬 Message length: ${messageBody ? messageBody.length : 0} characters`);
+    console.log(`[HumanHandoff][rid:${rid}] Handling message in human mode for user: ${user.phone}`);
+    console.log(`[HumanHandoff][rid:${rid}] 💬 Incoming message text: "${messageBody}"`);
+    console.log(`[HumanHandoff][rid:${rid}] 💬 Message length: ${messageBody ? messageBody.length : 0} characters`);
 
     const now = new Date();
 
@@ -141,7 +149,7 @@ export async function handleHumanModeMessage(user, messageBody) {
 
     if (!conversation) {
       // Shouldn't happen, but create one if missing
-      console.log(`[HumanHandoff] No open conversation found, creating one`);
+      console.log(`[HumanHandoff][rid:${rid}] No open conversation found, creating one`);
       conversation = await Conversation.create({
         userId: user._id,
         userPhone: user.phone,
@@ -156,12 +164,12 @@ export async function handleHumanModeMessage(user, messageBody) {
         vehicle: user.lastVehicle
       });
 
-      console.log(`[HumanHandoff] 📊 Set workflowStatus='new', lastMessageDirection='inbound', unreadCount=1`);
+      console.log(`[HumanHandoff][rid:${rid}] 📊 Set workflowStatus='new', lastMessageDirection='inbound', unreadCount=1`);
 
       emitConversationNew(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
         .populate('assignedAgent', '_id name email role')
-        .lean());
+        .lean(), requestId);
     } else {
       // Update existing conversation with new inbound message
       conversation.lastMessageAt = now;
@@ -178,16 +186,16 @@ export async function handleHumanModeMessage(user, messageBody) {
       
       await conversation.save();
 
-      console.log(`[HumanHandoff] 📊 Updated: lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}, workflowStatus=${conversation.workflowStatus}`);
+      console.log(`[HumanHandoff][rid:${rid}] 📊 Updated: lastMessageDirection='inbound', unreadCount=${conversation.unreadCount}, workflowStatus=${conversation.workflowStatus}`);
 
       emitConversationUpdated(await Conversation.findById(conversation._id)
         .populate('userId', 'phone language')
         .populate('assignedAgent', '_id name email role')
-        .lean());
+        .lean(), requestId);
     }
 
     // Create message record with the ACTUAL incoming text from Twilio
-    console.log(`[HumanHandoff] 💾 Creating message with text: "${messageBody}"`);
+    console.log(`[HumanHandoff][rid:${rid}] 💾 Creating message with text: "${messageBody}"`);
     
     const message = await ConversationMessage.create({
       conversationId: conversation._id,
@@ -196,20 +204,21 @@ export async function handleHumanModeMessage(user, messageBody) {
       userId: user._id
     });
 
-    console.log(`[HumanHandoff] ✅ Message saved with ID: ${message._id}, text: "${message.text}"`);
+    console.log(`[HumanHandoff][rid:${rid}] ✅ Message saved with ID: ${message._id}, text: "${message.text}"`);
 
     // Emit Socket.IO event for new message
     emitMessageNew(
       conversation._id.toString(),
       await ConversationMessage.findById(message._id)
         .populate('userId', 'phone')
-        .lean()
+        .lean(),
+      requestId
     );
 
     // Return neutral response for Studio
     // IMPORTANT: handoff is FALSE because the handoff already happened
     // We don't want Studio to think this is a NEW handoff and resend summary messages
-    console.log(`[HumanHandoff] Returning empty response to Studio (agent will reply via dashboard)`);
+    console.log(`[HumanHandoff][rid:${rid}] Returning empty response to Studio (agent will reply via dashboard)`);
     
     return {
       reply: '', // Empty reply - agent will respond via dashboard
@@ -218,7 +227,7 @@ export async function handleHumanModeMessage(user, messageBody) {
     };
 
   } catch (error) {
-    console.error('[HumanHandoff] Error handling human mode message:', error);
+    console.error(`[HumanHandoff][rid:${rid}] Error handling human mode message:`, error);
     
     // Return safe fallback - NOT a new handoff
     return {

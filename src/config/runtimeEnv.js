@@ -511,6 +511,52 @@ const i18nMaxFallbackRate = process.env.I18N_MAX_FALLBACK_RATE || '0.40';
 const i18nProviderMaxCalls = process.env.I18N_PROVIDER_MAX_CALLS || '200';
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Phase 1: n8n Pre-Handoff Integration Configuration
+// ─────────────────────────────────────────────────────────────────────────────
+
+const n8nEnabledDev = process.env.N8N_ENABLED_DEV === 'true';
+const n8nEnabledProd = process.env.N8N_ENABLED_PROD === 'true';
+const n8nEnabled = isProd ? n8nEnabledProd : n8nEnabledDev;
+
+let n8nConfig = null;
+
+if (n8nEnabled) {
+  const n8nWebhookUrl = isProd
+    ? process.env.N8N_WEBHOOK_URL_PROD
+    : process.env.N8N_WEBHOOK_URL_DEV;
+  
+  const n8nAuthToken = isProd
+    ? process.env.N8N_AUTH_TOKEN_PROD
+    : process.env.N8N_AUTH_TOKEN_DEV;
+  
+  // Validate required webhook URL
+  if (!n8nWebhookUrl) {
+    // Fail fast in BOTH DEV and PROD if enabled but URL missing
+    // Rationale: Configuration errors should be caught immediately, not lead to silent failures
+    fatalError('n8n configuration incomplete', [
+      `N8N_ENABLED_${isProd ? 'PROD' : 'DEV'}=true, but webhook URL is missing`,
+      `Set N8N_WEBHOOK_URL_${isProd ? 'PROD' : 'DEV'} in .env`,
+      '',
+      'If you want to disable n8n, set N8N_ENABLED_' + (isProd ? 'PROD' : 'DEV') + '=false'
+    ]);
+  } else {
+    n8nConfig = {
+      webhookUrl: n8nWebhookUrl,
+      authToken: n8nAuthToken || null,
+      timeoutMs: parseInt(process.env.N8N_TIMEOUT_MS || '15000', 10),
+      retryCount: parseInt(process.env.N8N_RETRY_COUNT || '1', 10),
+      retryDelayMs: parseInt(process.env.N8N_RETRY_DELAY_MS || '2000', 10),
+    };
+    
+    console.log(`[N8N] ✅ n8n integration enabled for ${appEnv}`);
+    console.log(`[N8N]    Webhook URL: ${n8nWebhookUrl}`);
+    console.log(`[N8N]    Auth: ${n8nAuthToken ? 'configured' : 'none'}`);
+    console.log(`[N8N]    Timeout: ${n8nConfig.timeoutMs}ms`);
+    console.log(`[N8N]    Retries: ${n8nConfig.retryCount}`);
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Export Configuration Object
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -639,6 +685,9 @@ const config = {
     maxFallbackRate: i18nMaxFallbackRate,
     providerMaxCalls: i18nProviderMaxCalls,
   },
+
+  // Phase 1: n8n Pre-Handoff Integration
+  n8n: n8nConfig,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

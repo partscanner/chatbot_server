@@ -108,6 +108,45 @@ const conversationSchema = new mongoose.Schema({
     type: String,
     default: null
   },
+  // Phase 2: Pre-handoff automation results (n8n parts search)
+  // Stores outcome of n8n search that ran before human handoff
+  preHandoff: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+    // Shape when populated:
+    // {
+    //   n8n: {
+    //     status: 'success_with_results' | 'success_empty' | 'failed' | 'disabled',
+    //     results: [{ title, url, price?, source?, rank? }],  // 0-3 items
+    //     errorCode?: string,        // Only if failed
+    //     errorMessage?: string,     // Only if failed
+    //     meta: { requestId?, durationMs, attempts, timestamp }
+    //   }
+    // }
+  },
+  // Phase 3: Derived automation flags for easy agent dashboard filtering
+  // Redundant by design for simpler UI queries
+  automation: {
+    type: {
+      n8nStatus: {
+        type: String,
+        enum: ['success_with_results', 'success_empty', 'failed', 'disabled', null],
+        default: null
+      },
+      autoResultsSent: {
+        type: Boolean,
+        default: false
+      },
+      failure: {
+        type: Boolean,
+        default: false
+      }
+    },
+    default: null
+    // Rules:
+    // - autoResultsSent = true iff n8nStatus === 'success_with_results'
+    // - failure = true iff n8nStatus === 'failed'
+  },
   // Agent assignment - which agent is responsible for this conversation
   // null means unassigned (any agent can pick it up)
   assignedAgent: {

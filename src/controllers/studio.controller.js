@@ -42,6 +42,7 @@
 
 import { handleStudioMessage } from '../services/studio.conversation.service.js';
 import { getMessage } from '../i18n/index.js';
+import { getOrCreateRequestId, shortId } from '../utils/requestId.js';
 
 /**
  * Safely parse a JSON string that may contain raw newlines in string values.
@@ -199,18 +200,20 @@ export function buildStudioResponse({ handoff, reply, handoffMessage }) {
  * 
  * @param {object} payload - Normalized payload with from, body, etc.
  * @param {object} res - Express response object
+ * @param {string} requestId - Request correlation ID for tracing
  * @returns {Promise<void>}
  */
-async function handleStudioBotWebhookCore(payload, res) {
+async function handleStudioBotWebhookCore(payload, res, requestId) {
+    const rid = shortId(requestId);
     const { from, body: messageBody, waId, conversationSid, flowSid, executionSid } = payload;
     
     // DEBUG: Log what we extracted from the body
-  console.log(`[StudioWebhook] 📨 Extracted - From: "${from}", Body: "${messageBody ? messageBody.substring(0, 100) : '(empty)'}..."`);
+  console.log(`[StudioWebhook][rid:${rid}] 📨 Extracted - From: "${from}", Body: "${messageBody ? messageBody.substring(0, 100) : '(empty)'}..."`);
     
     // Validate required fields
     if (!from || !messageBody) {
-      console.error('[StudioWebhook] ❌ Missing required fields: From or Body');
-      console.error(`[StudioWebhook] ❌ from="${from}", messageBody="${messageBody}"`);
+      console.error(`[StudioWebhook][rid:${rid}] ❌ Missing required fields: From or Body`);
+      console.error(`[StudioWebhook][rid:${rid}] ❌ from="${from}", messageBody="${messageBody}"`);
       // Return 200 with safe fallback (don't break Studio flow)
       return res.status(200).json(buildStudioResponse({
         handoff: false,
@@ -222,20 +225,20 @@ async function handleStudioBotWebhookCore(payload, res) {
     // Normalize phone number: remove "whatsapp:" prefix and leading "+"
     const normalizedPhone = from.replace('whatsapp:', '').replace('+', '').trim();
     
-    console.log(`[StudioWebhook] 📨 User: ${normalizedPhone}`);
-  console.log(`[StudioWebhook] 💬 Message text (${messageBody.length} chars): "${messageBody.substring(0, 100)}${messageBody.length > 100 ? '...' : ''}"`);
-    console.log(`[StudioWebhook] 🔀 Flow SID: ${flowSid || 'N/A'}`);
-    console.log(`[StudioWebhook] 📍 Execution SID: ${executionSid || 'N/A'}`);
-    console.log(`[StudioWebhook] 💬 Conversation SID: ${conversationSid || 'N/A'}`);
+    console.log(`[StudioWebhook][rid:${rid}] 📨 User: ${normalizedPhone}`);
+  console.log(`[StudioWebhook][rid:${rid}] 💬 Message text (${messageBody.length} chars): "${messageBody.substring(0, 100)}${messageBody.length > 100 ? '...' : ''}"`);
+    console.log(`[StudioWebhook][rid:${rid}] 🔀 Flow SID: ${flowSid || 'N/A'}`);
+    console.log(`[StudioWebhook][rid:${rid}] 📍 Execution SID: ${executionSid || 'N/A'}`);
+    console.log(`[StudioWebhook][rid:${rid}] 💬 Conversation SID: ${conversationSid || 'N/A'}`);
     
-    // Process message through state machine
-    const response = await handleStudioMessage(normalizedPhone, messageBody);
+    // Process message through state machine with requestId for tracing
+    const response = await handleStudioMessage(normalizedPhone, messageBody, requestId);
     
-    console.log(`[StudioWebhook] ✅ Bot processing complete`);
-    console.log(`[StudioWebhook]    Handoff: ${response.handoff ? 'YES' : 'NO'}`);
-    console.log(`[StudioWebhook]    Reply: "${response.reply.substring(0, 100)}${response.reply.length > 100 ? '...' : ''}"`);
+    console.log(`[StudioWebhook][rid:${rid}] ✅ Bot processing complete`);
+    console.log(`[StudioWebhook][rid:${rid}]    Handoff: ${response.handoff ? 'YES' : 'NO'}`);
+    console.log(`[StudioWebhook][rid:${rid}]    Reply: "${response.reply.substring(0, 100)}${response.reply.length > 100 ? '...' : ''}"`);
     if (response.handoff_message) {
-      console.log(`[StudioWebhook]    Handoff message: "${response.handoff_message.substring(0, 100)}..."`);
+      console.log(`[StudioWebhook][rid:${rid}]    Handoff message: "${response.handoff_message.substring(0, 100)}..."`);
     }
     
     // Return JSON response in Studio-expected format
@@ -271,10 +274,14 @@ async function handleStudioBotWebhookCore(payload, res) {
  * }
  */
 export async function handleStudioBotWebhookSafe(req, res) {
+  // Generate or extract request ID for end-to-end tracing
+  const requestId = getOrCreateRequestId(req);
+  const rid = shortId(requestId);
+  
   try {
-    console.log('[StudioWebhook] 📞 Received request from Twilio Studio');
-    console.log(`[StudioWebhook] 🔍 Method: ${req.method}, Path: ${req.path}, IP: ${req.ip}`);
-    console.log(`[StudioWebhook] 📋 Content-Type: ${req.headers['content-type'] || 'not set'}`);
+    console.log(`[StudioWebhook][rid:${rid}] 📞 Received request from Twilio Studio`);
+    console.log(`[StudioWebhook][rid:${rid}] 🔍 Method: ${req.method}, Path: ${req.path}, IP: ${req.ip}`);
+    console.log(`[StudioWebhook][rid:${rid}] 📋 Content-Type: ${req.headers['content-type'] || 'not set'}`);
     
     // Log key headers for diagnostics (sanitize secrets)
     const headerDiagnostics = {
@@ -283,19 +290,19 @@ export async function handleStudioBotWebhookSafe(req, res) {
       'user-agent': req.headers['user-agent'] || '(not set)',
       'x-forwarded-for': req.headers['x-forwarded-for'] || '(not set)',
     };
-    console.log(`[StudioWebhook] 📋 Headers: ${JSON.stringify(headerDiagnostics)}`);
+    console.log(`[StudioWebhook][rid:${rid}] 📋 Headers: ${JSON.stringify(headerDiagnostics)}`);
     
     // Log raw body (truncated for safety)
     const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
     const truncatedRaw = rawBody.length > 500 ? rawBody.substring(0, 500) + '...[TRUNCATED]' : rawBody;
-    console.log(`[StudioWebhook] 📨 Raw body (${rawBody.length} chars): ${truncatedRaw}`);
+    console.log(`[StudioWebhook][rid:${rid}] 📨 Raw body (${rawBody.length} chars): ${truncatedRaw}`);
     
     // Safely parse the JSON/form payload
     const parseResult = parseStudioJsonSafely(req.body);
     
     if (!parseResult.success) {
-      console.error(`[StudioWebhook] ❌ Failed to parse payload: ${parseResult.error}`);
-      console.error(`[StudioWebhook] ❌ Raw body preview: ${truncatedRaw}`);
+      console.error(`[StudioWebhook][rid:${rid}] ❌ Failed to parse payload: ${parseResult.error}`);
+      console.error(`[StudioWebhook][rid:${rid}] ❌ Raw body preview: ${truncatedRaw}`);
       
       // Return 200 with safe fallback (don't break Studio flow)
       // We use 200 instead of 400 because Twilio might retry on non-2xx
@@ -309,12 +316,12 @@ export async function handleStudioBotWebhookSafe(req, res) {
     // Normalize the payload (supports both PascalCase and lowercase)
     const payload = normalizeStudioPayload(parseResult.payload);
     
-    // Call the core handler with the normalized payload
-    return await handleStudioBotWebhookCore(payload, res);
+    // Call the core handler with the normalized payload and requestId
+    return await handleStudioBotWebhookCore(payload, res, requestId);
     
   } catch (error) {
-    console.error('[StudioWebhook] ❌ Error processing Studio request:', error);
-    console.error('[StudioWebhook]    Stack trace:', error.stack);
+    console.error(`[StudioWebhook][rid:${rid}] ❌ Error processing Studio request:`, error);
+    console.error(`[StudioWebhook][rid:${rid}]    Stack trace:`, error.stack);
     
     // Return 200 with safe fallback (don't break Studio flow)
     return res.status(200).json(buildStudioResponse({
