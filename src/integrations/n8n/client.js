@@ -52,7 +52,9 @@ export async function searchParts(payload, requestId = null) {
       
       // Success - return normalized response
       return {
-        success: true,
+        success: result.success,
+        urls: result.urls || [],
+        count: result.count || 0,
         results: result.results || [],
         meta: {
           requestId: requestId || undefined,
@@ -161,10 +163,12 @@ async function executeRequest(webhookUrl, authToken, payload, requestId, timeout
       throw new Error(`Invalid JSON response from n8n: ${parseError.message}`);
     }
     
-    // Validate response schema
-    validateN8nResponse(data);
+    // Normalize response to standard format
+    const normalized = normalizeN8nResponse(data);
     
-    return data;
+    console.log(`[N8N] Parsed: success=${normalized.success}, urlsCount=${normalized.urls?.length || 0}, count=${normalized.count || 0}`);
+    
+    return normalized;
     
   } catch (error) {
     clearTimeout(timeoutId);
@@ -179,44 +183,86 @@ async function executeRequest(webhookUrl, authToken, payload, requestId, timeout
 }
 
 /**
- * Validate n8n response schema
+ * Normalize n8n response to standard internal format.
  * 
- * @param {any} data - Response data to validate
- * @throws {Error} If validation fails
+ * Supports two contracts:
+ * - NEW: { success, urls[], count }
+ * - LEGACY: { success, results[] } (backward compatibility)
+ * 
+ * @param {any} data - Raw response data from n8n
+ * @returns {Object} Normalized response with { success, urls, count, results }
+ * @throws {Error} If response is invalid
  */
-function validateN8nResponse(data) {
+function normalizeN8nResponse(data) {
   // Must be an object
   if (!data || typeof data !== 'object') {
     throw new Error('Response is not an object');
   }
   
-  // If success field exists and is false, check for error
+  // Extract success flag
+  const success = data.success === true;
+  
+  // If success=false, check for error message but don't throw (let caller handle)
   if (data.success === false) {
-    const errorMsg = data.error?.message || data.errorMessage || 'Unknown error from n8n';
-    throw new Error(`n8n returned error: ${errorMsg}`);
+    const errorMsg = data.error?.message || data.errorMessage || 'n8n returned success=false';
+    console.log(`[N8N] Response indicates failure: ${errorMsg}`);
+    
+    // Return normalized empty response
+    return {
+      success: false,
+      urls: [],
+      count: 0,
+      results: [],
+      errorMessage: errorMsg,
+    };
   }
   
-  // Results must be an array (can be empty)
-  if (!Array.isArray(data.results)) {
-    throw new Error('Response.results is not an array');
+  // NEW CONTRACT: urls[] + count
+  let urls = Array.isArray(data.urls) ? data.urls.filter(url => typeof url === 'string' && url.length > 0) : null;
+  let count = Number.isFinite(data.count) ? data.count : null;
+  
+  // LEGACY CONTRACT: results[]
+  let results = Array.isArray(data.results) ? data.results : null;
+  
+  // Determine which contract we're using
+  if (urls !== null) {
+    // NEW CONTRACT: urls is the source of truth
+    count = count !== null ? count : urls.length;
+    
+    // Build results from urls for backward compatibility (simple objects)
+    results = urls.map((url, index) => ({
+      url,
+      title: `Result ${index + 1}`,
+      rank: index + 1,
+    }));
+    
+    console.log(`[N8N] Using NEW contract: urls=${urls.length}, count=${count}`);
+    
+  } else if (results !== null) {
+    // LEGACY CONTRACT: results is the source of truth
+    urls = results.map(r => r.url).filter(Boolean);
+    count = urls.length;
+    
+    console.log(`[N8N] Using LEGACY contract: results=${results.length}, derived urls=${urls.length}`);
+    
+  } else if (count !== null && count === 0) {
+    // Edge case: count=0 but no urls/results
+    urls = [];
+    results = [];
+    
+    console.log(`[N8N] Using count-only contract: count=0`);
+    
+  } else {
+    // Invalid: no recognizable data structure
+    throw new Error('Response missing required fields: expected urls[], results[], or count');
   }
   
-  // Validate each result item has required fields
-  for (const [index, item] of data.results.entries()) {
-    if (!item || typeof item !== 'object') {
-      throw new Error(`Result item ${index} is not an object`);
-    }
-    
-    if (!item.title || typeof item.title !== 'string') {
-      throw new Error(`Result item ${index} missing or invalid 'title'`);
-    }
-    
-    if (!item.url || typeof item.url !== 'string') {
-      throw new Error(`Result item ${index} missing or invalid 'url'`);
-    }
-    
-    // Optional fields: price, source, rank (no validation needed)
-  }
+  return {
+    success,
+    urls,
+    count,
+    results,
+  };
 }
 
 /**
@@ -235,7 +281,7 @@ function normalizeError(error, requestId, durationMs, attempts) {
   // Classify error type
   if (error.message.includes('timed out')) {
     errorCode = N8N_ERROR_CODES.TIMEOUT;
-  } else if (error.message.includes('Invalid JSON') || error.message.includes('not an object') || error.message.includes('not an array')) {
+  } else if (error.message.includes('Invalid JSON') || error.message.includes('not an object') || error.message.includes('not an array') || error.message.includes('missing required fields')) {
     errorCode = N8N_ERROR_CODES.INVALID_RESPONSE;
   } else if (error.message.includes('n8n returned error')) {
     errorCode = N8N_ERROR_CODES.N8N_ERROR;
@@ -243,6 +289,8 @@ function normalizeError(error, requestId, durationMs, attempts) {
   
   return {
     success: false,
+    urls: [],
+    count: 0,
     results: [],
     errorCode,
     errorMessage,

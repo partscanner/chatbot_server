@@ -34,7 +34,7 @@ describe('n8n Client: Leading = Response Parsing', () => {
       ok: true,
       status: 200,
       headers: new Map([['content-type', 'application/json']]),
-      text: jest.fn().mockResolvedValue('={"success":true,"results":[{"title":"Test","url":"https://example.com"}]}'),
+      text: jest.fn().mockResolvedValue('={"success":true,"urls":["https://example.com"],"count":1}'),
       json: jest.fn(),
     };
 
@@ -43,8 +43,9 @@ describe('n8n Client: Leading = Response Parsing', () => {
     const result = await searchParts({ searchline: 'brake pads', car_type: 'Toyota Corolla 2020' }, 'req123');
 
     expect(result.success).toBe(true);
-    expect(result.results).toHaveLength(1);
-    expect(result.results[0].title).toBe('Test');
+    expect(result.urls).toHaveLength(1);
+    expect(result.urls[0]).toBe('https://example.com');
+    expect(result.count).toBe(1);
   });
 
   test('should handle valid JSON without leading =', async () => {
@@ -52,7 +53,7 @@ describe('n8n Client: Leading = Response Parsing', () => {
       ok: true,
       status: 200,
       headers: new Map([['content-type', 'application/json']]),
-      text: jest.fn().mockResolvedValue('{"success":true,"results":[]}'),
+      text: jest.fn().mockResolvedValue('{"success":true,"urls":[],"count":0}'),
       json: jest.fn(),
     };
 
@@ -61,7 +62,8 @@ describe('n8n Client: Leading = Response Parsing', () => {
     const result = await searchParts({ searchline: 'oil filter', car_type: 'KIA Sportage 2019' }, 'req456');
 
     expect(result.success).toBe(true);
-    expect(result.results).toEqual([]);
+    expect(result.urls).toEqual([]);
+    expect(result.count).toBe(0);
   });
 
   test('should return INVALID_RESPONSE for non-JSON body', async () => {
@@ -144,6 +146,62 @@ describe('n8n Client: Leading = Response Parsing', () => {
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe('NETWORK');
     expect(result.errorMessage).toContain('HTTP 500');
+  });
+
+  test('should handle NEW contract with urls and count', async () => {
+    const mockResponse = {
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'application/json']]),
+      text: jest.fn().mockResolvedValue('{"success":true,"urls":["https://example.com/1","https://example.com/2","https://example.com/3"],"count":3}'),
+      json: jest.fn(),
+    };
+
+    global.fetch.mockResolvedValue(mockResponse);
+
+    const result = await searchParts({ searchline: 'brake pads', car_type: 'Honda Civic 2020' }, 'req333');
+
+    expect(result.success).toBe(true);
+    expect(result.urls).toHaveLength(3);
+    expect(result.count).toBe(3);
+    expect(result.urls[0]).toBe('https://example.com/1');
+  });
+
+  test('should handle success=false in NEW contract', async () => {
+    const mockResponse = {
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'application/json']]),
+      text: jest.fn().mockResolvedValue('{"success":false,"urls":[],"count":0}'),
+      json: jest.fn(),
+    };
+
+    global.fetch.mockResolvedValue(mockResponse);
+
+    const result = await searchParts({ searchline: 'filter', car_type: 'MAZDA CX-5 2021' }, 'req444');
+
+    expect(result.success).toBe(false);
+    expect(result.urls).toEqual([]);
+    expect(result.count).toBe(0);
+  });
+
+  test('should handle LEGACY contract with results[] for backward compatibility', async () => {
+    const mockResponse = {
+      ok: true,
+      status: 200,
+      headers: new Map([['content-type', 'application/json']]),
+      text: jest.fn().mockResolvedValue('{"success":true,"results":[{"title":"Brake Pads","url":"https://example.com/brake"}]}'),
+      json: jest.fn(),
+    };
+
+    global.fetch.mockResolvedValue(mockResponse);
+
+    const result = await searchParts({ searchline: 'brakes', car_type: 'Toyota Yaris 2020' }, 'req555');
+
+    expect(result.success).toBe(true);
+    expect(result.results).toHaveLength(1);
+    expect(result.urls).toHaveLength(1); // Derived from results
+    expect(result.urls[0]).toBe('https://example.com/brake');
   });
 });
 

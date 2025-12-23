@@ -114,13 +114,10 @@ export async function executePreHandoff(user, partDescription, requestId = null)
   
   const totalDuration = Date.now() - startTime;
   
-  // Extract URLs from results
-  const urls = (n8nResponse.results || []).map(r => r.url).filter(Boolean);
-  
   console.log(`[PreHandoff][rid:${rid}] ✅ n8n response received:`);
   console.log(`[PreHandoff][rid:${rid}]    Success: ${n8nResponse.success}`);
-  console.log(`[PreHandoff][rid:${rid}]    Results count: ${n8nResponse.results?.length || 0}`);
-  console.log(`[PreHandoff][rid:${rid}]    URLs count: ${urls.length}`);
+  console.log(`[PreHandoff][rid:${rid}]    URLs count: ${n8nResponse.urls?.length || 0}`);
+  console.log(`[PreHandoff][rid:${rid}]    Count: ${n8nResponse.count || 0}`);
   console.log(`[PreHandoff][rid:${rid}]    Duration: ${totalDuration}ms`);
   console.log(`[PreHandoff][rid:${rid}]    Error code: ${n8nResponse.errorCode || 'none'}`);
   
@@ -253,9 +250,14 @@ function hasHebrew(text) {
  */
 function classifyOutcome(n8nResponse, requestId, totalDurationMs, normalized, lang = 'he') {
   const timestamp = new Date().toISOString();
-  const resultsCount = n8nResponse.results?.length || 0;
-  const urls = (n8nResponse.results || []).map(r => r.url).filter(Boolean);
+  
+  // NEW CONTRACT: Use urls and count directly (source of truth)
+  const urls = n8nResponse.urls || [];
+  const count = n8nResponse.count || 0;
   const urlsCount = urls.length;
+  
+  // Keep results for backward compatibility with formatN8nResults
+  const results = n8nResponse.results || [];
   
   // Get i18n NO_RESULTS message for user's language
   const noResultsMessage = getMessage(lang, 'noResultsHumanFollowup', {});
@@ -285,13 +287,16 @@ function classifyOutcome(n8nResponse, requestId, totalDurationMs, normalized, la
     };
   }
   
-  // NO_RESULTS case (success but no results or no URLs)
-  if (resultsCount === 0 || urlsCount === 0) {
+  // Determine if we have results: urlsCount > 0 OR count > 0
+  const hasResults = urlsCount > 0 || count > 0;
+  
+  // NO_RESULTS case (success but no URLs and count=0)
+  if (!hasResults) {
     return {
       status: 'no_results',
-      results: n8nResponse.results || [],
+      results,
       urls,
-      resultsCount,
+      resultsCount: count,
       errorCode: null,
       errorMessage: null,
       normalized,
@@ -302,12 +307,12 @@ function classifyOutcome(n8nResponse, requestId, totalDurationMs, normalized, la
     };
   }
   
-  // Success with results and URLs
+  // Success with results (URLs exist or count > 0)
   return {
     status: 'success_with_results',
-    results: n8nResponse.results.slice(0, 3), // Max 3 results
-    urls: urls.slice(0, 3),
-    resultsCount: Math.min(resultsCount, 3),
+    results: results.slice(0, 3), // Max 3 results for formatting
+    urls: urls.slice(0, 3), // Max 3 URLs
+    resultsCount: Math.min(count, 3),
     errorCode: null,
     errorMessage: null,
     normalized,

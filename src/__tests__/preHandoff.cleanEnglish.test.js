@@ -84,6 +84,8 @@ describe('Pre-Handoff Service: Clean English Normalization', () => {
 
       n8nClient.searchParts.mockResolvedValue({
         success: true,
+        urls: [],
+        count: 0,
         results: [],
         meta: { durationMs: 100, attempts: 1 },
       });
@@ -112,6 +114,8 @@ describe('Pre-Handoff Service: Clean English Normalization', () => {
 
       n8nClient.searchParts.mockResolvedValue({
         success: true,
+        urls: ['https://example.com/1'],
+        count: 1,
         results: [{ title: 'Brake Pads', url: 'https://example.com/1', price: '$50' }],
         meta: { durationMs: 100, attempts: 1 },
       });
@@ -135,6 +139,8 @@ describe('Pre-Handoff Service: Clean English Normalization', () => {
 
       n8nClient.searchParts.mockResolvedValue({
         success: true,
+        urls: [],
+        count: 0,
         results: [],
         meta: { durationMs: 100, attempts: 1 },
       });
@@ -229,6 +235,8 @@ describe('Pre-Handoff Service: Clean English Normalization', () => {
 
       n8nClient.searchParts.mockResolvedValue({
         success: true,
+        urls: [],
+        count: 0,
         results: [],
         meta: { durationMs: 100, attempts: 1 },
       });
@@ -276,6 +284,8 @@ describe('Pre-Handoff Service: Clean English Normalization', () => {
 
       n8nClient.searchParts.mockResolvedValue({
         success: true,
+        urls: ['https://example.com/1'],
+        count: 1,
         results: [{ title: 'Filter', url: 'https://example.com/1' }],
         meta: { durationMs: 200, attempts: 1 },
       });
