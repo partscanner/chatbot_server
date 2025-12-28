@@ -4,6 +4,7 @@ import config, { logBootBanner } from './config/runtimeEnv.js';
 import { connectToMongoDB } from './db/mongo.js';
 import { initializeSocketIO } from './services/socket.service.js';
 import { startNoAnswerJob, stopNoAnswerJob } from './jobs/noAnswerJob.js';
+import { startDomainEventSubscriber, stopDomainEventSubscriber } from './infrastructure/events/subscriber.js';
 
 async function startServer() {
   console.log('🚀 Starting Chatbot Part Scanner Server...\n');
@@ -21,6 +22,9 @@ async function startServer() {
 
   // Make io available to routes via app.set
   app.set('io', io);
+
+  // Start domain event subscriber (Phase 3: Worker → Dashboard communication)
+  await startDomainEventSubscriber({ io });
 
   // Start background jobs
   startNoAnswerJob();
@@ -44,6 +48,11 @@ async function startServer() {
 
     // Stop background jobs
     stopNoAnswerJob();
+
+    // Stop domain event subscriber
+    stopDomainEventSubscriber()
+      .then(() => console.log('✅ Domain event subscriber stopped'))
+      .catch(err => console.error('❌ Error stopping domain event subscriber:', err.message));
 
     server.close(() => {
       console.log('🔌 HTTP server closed');

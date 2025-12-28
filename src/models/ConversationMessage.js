@@ -34,11 +34,30 @@ const conversationMessageSchema = new mongoose.Schema({
     ref: 'User',
     default: null
   },
-  // Reference to Agent - populated for outbound messages
+  // Reference to Agent - populated for outbound messages from agents
   agentId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Agent',
     default: null
+  },
+  // Message source/origin (Phase 2: Worker support)
+  // - 'agent': Message sent by human agent via dashboard
+  // - 'worker': Message sent by background worker (auto-links)
+  // - 'system': Message sent by system/automation
+  source: {
+    type: String,
+    enum: ['agent', 'worker', 'system'],
+    default: 'agent'
+  },
+  // Provider message ID (Twilio SID, Meta message ID, etc.)
+  providerMessageId: {
+    type: String,
+    default: null
+  },
+  // Flexible metadata field for additional context
+  metadata: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
   }
 }, { 
   timestamps: true 

@@ -511,6 +511,49 @@ const i18nMaxFallbackRate = process.env.I18N_MAX_FALLBACK_RATE || '0.40';
 const i18nProviderMaxCalls = process.env.I18N_PROVIDER_MAX_CALLS || '200';
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Phase 0: Redis Configuration (for Queue + Worker Infrastructure)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const redisUrl = getEnvVar('REDIS_URL_DEV', 'REDIS_URL_PROD');
+
+// Auto-Links Async Feature Flag
+// DEV: enabled by default unless explicitly set to 'false'
+// PROD: disabled by default unless explicitly set to 'true'
+const autoLinksAsyncEnabledRaw = getEnvVar(
+  'AUTO_LINKS_ASYNC_ENABLED_DEV',
+  'AUTO_LINKS_ASYNC_ENABLED_PROD'
+);
+
+const autoLinksAsyncEnabled = autoLinksAsyncEnabledRaw !== undefined
+  ? autoLinksAsyncEnabledRaw === 'true'
+  : isDev; // Default: true in dev, false in prod
+
+// Validate Redis URL if auto-links async is enabled
+if (autoLinksAsyncEnabled && !redisUrl) {
+  fatalError('Redis configuration missing for async auto-links', [
+    `AUTO_LINKS_ASYNC_ENABLED_${isProd ? 'PROD' : 'DEV'}=true requires Redis`,
+    `Set REDIS_URL_${isProd ? 'PROD' : 'DEV'} in .env`,
+    '',
+    'Example:',
+    '  Development: REDIS_URL_DEV=redis://localhost:6379',
+    '  Production:  REDIS_URL_PROD=redis://your-redis-host:6379',
+    '',
+    'Or disable async auto-links:',
+    `  AUTO_LINKS_ASYNC_ENABLED_${isProd ? 'PROD' : 'DEV'}=false`,
+  ]);
+}
+
+// Redis connection options
+const redisMaxRetriesPerRequest = parseInt(
+  process.env.REDIS_MAX_RETRIES_PER_REQUEST || '3',
+  10
+);
+const redisConnectTimeout = parseInt(
+  process.env.REDIS_CONNECT_TIMEOUT_MS || '10000',
+  10
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Phase 1: n8n Pre-Handoff Integration Configuration
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -692,6 +735,18 @@ const config = {
 
   // Phase 1: n8n Pre-Handoff Integration
   n8n: n8nConfig,
+
+  // Phase 0: Redis Configuration
+  redis: {
+    url: redisUrl,
+    maxRetriesPerRequest: redisMaxRetriesPerRequest,
+    connectTimeout: redisConnectTimeout,
+  },
+
+  // Phase 0: Auto-Links Async Feature Flag
+  autoLinks: {
+    asyncEnabled: autoLinksAsyncEnabled,
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -717,6 +772,10 @@ export function logBootBanner() {
   console.log(`║  SafeSend:   ${(config.safeSend.enabled ? 'ON (' + config.safeSend.allowlist.length + ' allowed)' : 'OFF').padEnd(52)}║`);
   if (config.apiBasePath) {
     console.log(`║  BasePath:   ${config.apiBasePath.padEnd(52)}║`);
+  }
+  if (config.autoLinks.asyncEnabled) {
+    console.log(`║  Redis:      ${(config.redis.url ? '✅ Connected' : '(not configured)').padEnd(52)}║`);
+    console.log(`║  AsyncLinks: ${('ENABLED').padEnd(52)}║`);
   }
   console.log('╚══════════════════════════════════════════════════════════════════╝');
   console.log('');

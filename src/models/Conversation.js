@@ -140,12 +140,23 @@ const conversationSchema = new mongoose.Schema({
       failure: {
         type: Boolean,
         default: false
+      },
+      // Phase 2: Async auto-links idempotency tracking
+      linksSentAt: {
+        type: Date,
+        default: null
+      },
+      linksJobId: {
+        type: String,
+        default: null
       }
     },
     default: null
     // Rules:
     // - autoResultsSent = true iff n8nStatus === 'success_with_results'
     // - failure = true iff n8nStatus === 'failed'
+    // - linksSentAt = timestamp when auto-links were sent to user (prevents duplicate sends)
+    // - linksJobId = BullMQ job ID that processed this conversation
   },
   // Agent assignment - which agent is responsible for this conversation
   // null means unassigned (any agent can pick it up)

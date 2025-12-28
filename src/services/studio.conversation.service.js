@@ -26,6 +26,8 @@ import { shortId } from '../utils/requestId.js';
 import { executePreHandoff } from './preHandoff.service.js';
 import { formatN8nResults, hasResults } from '../utils/formatN8nResults.js';
 import { emitPreHandoffResult } from './socket.service.js';
+import config from '../config/runtimeEnv.js';
+import { enqueueAutoLinksSend } from '../infrastructure/queue/enqueueService.js';
 
 /**
  * Build agent summary line for automation status.
@@ -384,6 +386,57 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
   
   console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
   
+  // Phase 1: Check if async auto-links is enabled
+  if (config.autoLinks.asyncEnabled) {
+    console.log(`[StudioConvo][rid:${rid}] 🚀 Async auto-links ENABLED - enqueueing job`);
+    
+    try {
+      // Create handoff conversation first to get conversationId
+      const vehicle = user.lastVehicle || {};
+      const conversation = await createHandoffConversation(
+        user,
+        partDescription,
+        vehicle,
+        null, // preHandoffResult will be added by worker
+        '', // agentSummary will be set by worker
+        requestId
+      );
+      
+      // Enqueue the job for async processing
+      const enqueueResult = await enqueueAutoLinksSend({
+        userId: user._id.toString(),
+        userPhone: user.phone,
+        conversationId: conversation._id.toString(),
+        plate: vehicle.plate || user.lastPlate || '',
+        partDescription,
+        vehicle,
+      });
+      
+      console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
+      console.log(`[StudioConvo][rid:${rid}] ✅ Conversation created: ${conversation._id}`);
+      
+      // Return "processing" message to user immediately
+      const processingMessage = getMessage(user.language || 'he', 'partReceivedProcessing', {});
+      
+      // Reset user state
+      user.state = 'idle';
+      await user.save();
+      
+      return {
+        reply: processingMessage,
+        handoff: false,
+        handoff_message: null,
+      };
+    } catch (err) {
+      console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
+      console.log(`[StudioConvo][rid:${rid}] ⚠️  Falling back to synchronous processing`);
+      // Fall through to synchronous processing below
+    }
+  }
+  
+  // Synchronous path (fallback or when async is disabled)
+  console.log(`[StudioConvo][rid:${rid}] 🔄 Using synchronous auto-links processing`);
+  
   // Phase 2: Execute pre-handoff automation (n8n) BEFORE creating handoff conversation
   console.log(`[StudioConvo][rid:${rid}] 🔄 Executing pre-handoff automation (n8n)...`);
   const preHandoffResult = await executePreHandoff(user, partDescription, requestId);
@@ -553,6 +606,57 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   }
   
   console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
+  
+  // Phase 1: Check if async auto-links is enabled
+  if (config.autoLinks.asyncEnabled) {
+    console.log(`[StudioConvo][rid:${rid}] 🚀 Async auto-links ENABLED - enqueueing job`);
+    
+    try {
+      // Create handoff conversation first to get conversationId
+      const vehicle = user.lastVehicle || {};
+      const conversation = await createHandoffConversation(
+        user,
+        partDescription,
+        vehicle,
+        null, // preHandoffResult will be added by worker
+        '', // agentSummary will be set by worker
+        requestId
+      );
+      
+      // Enqueue the job for async processing
+      const enqueueResult = await enqueueAutoLinksSend({
+        userId: user._id.toString(),
+        userPhone: user.phone,
+        conversationId: conversation._id.toString(),
+        plate: vehicle.plate || user.lastPlate || '',
+        partDescription,
+        vehicle,
+      });
+      
+      console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
+      console.log(`[StudioConvo][rid:${rid}] ✅ Conversation created: ${conversation._id}`);
+      
+      // Return "processing" message to user immediately
+      const processingMessage = getMessage(user.language || 'he', 'partReceivedProcessing', {});
+      
+      // Reset user state
+      user.state = 'idle';
+      await user.save();
+      
+      return {
+        reply: processingMessage,
+        handoff: false,
+        handoff_message: null,
+      };
+    } catch (err) {
+      console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
+      console.log(`[StudioConvo][rid:${rid}] ⚠️  Falling back to synchronous processing`);
+      // Fall through to synchronous processing below
+    }
+  }
+  
+  // Synchronous path (fallback or when async is disabled)
+  console.log(`[StudioConvo][rid:${rid}] 🔄 Using synchronous auto-links processing`);
   
   // Phase 2: Execute pre-handoff automation (n8n) BEFORE creating handoff conversation
   console.log(`[StudioConvo][rid:${rid}] 🔄 Executing pre-handoff automation (n8n)...`);

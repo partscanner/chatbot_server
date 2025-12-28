@@ -10,6 +10,8 @@ import agentRoutes from './routes/agent.routes.js';
 import { adminAuth } from './middleware/adminAuth.js';
 import config, { getEnvSummary, getDbNameFromUri } from './config/runtimeEnv.js';
 import { corsMiddleware } from './config/cors.js';
+import mongoose from 'mongoose';
+import { getRedisClient } from './infrastructure/redis/client.js';
 
 const app = express();
 
@@ -87,6 +89,64 @@ app.get('/health', (req, res) => {
     version: '1.0.0',
     apiBasePath: basePath || '/',
   });
+});
+
+/**
+ * GET /healthz (Phase 4: Production health check with connectivity tests)
+ * Comprehensive health check - tests MongoDB and Redis connectivity
+ * Returns 200 OK if all systems operational, 503 Service Unavailable if any check fails
+ */
+app.get('/healthz', async (req, res) => {
+  const health = {
+    status: 'healthy',
+    timestamp: new Date().toISOString(),
+    service: 'chatbot-partscanner-web',
+    environment: config.appEnv,
+    checks: {
+      process: 'ok',
+      mongodb: 'checking',
+      redis: 'checking'
+    }
+  };
+  
+  let allHealthy = true;
+  
+  // Check MongoDB connectivity
+  try {
+    if (mongoose.connection.readyState === 1) {
+      // Connected - do a simple ping
+      await mongoose.connection.db.admin().ping();
+      health.checks.mongodb = 'ok';
+    } else {
+      health.checks.mongodb = 'disconnected';
+      allHealthy = false;
+    }
+  } catch (err) {
+    health.checks.mongodb = `error: ${err.message}`;
+    allHealthy = false;
+  }
+  
+  // Check Redis connectivity
+  try {
+    const redis = getRedisClient();
+    const pong = await redis.ping();
+    if (pong === 'PONG') {
+      health.checks.redis = 'ok';
+    } else {
+      health.checks.redis = `unexpected response: ${pong}`;
+      allHealthy = false;
+    }
+  } catch (err) {
+    health.checks.redis = `error: ${err.message}`;
+    allHealthy = false;
+  }
+  
+  // Set overall status
+  health.status = allHealthy ? 'healthy' : 'unhealthy';
+  
+  // Return 503 if any check failed, 200 if all ok
+  const statusCode = allHealthy ? 200 : 503;
+  res.status(statusCode).json(health);
 });
 
 /**
