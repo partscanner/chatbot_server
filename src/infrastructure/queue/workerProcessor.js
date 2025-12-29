@@ -294,8 +294,15 @@ export async function processAutoLinksJob(job) {
       direction: 'outbound',
       text: messageText,
       userId: user._id,
-      source: 'worker_auto_links',
+      source: 'worker',  // Schema allows: 'agent' | 'worker' | 'system'
       providerMessageId: sendResult.messageId,
+      metadata: {
+        origin: 'auto_links',
+        jobId,
+        requestId: request.requestId,
+        n8nStatus: preHandoffResult.status,
+        resultsCount: preHandoffResult.results?.length || 0,
+      },
     });
     
     console.log(`[WORKER] ✅ Outbound message created: ${outboundMessage._id}`);

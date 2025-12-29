@@ -603,22 +603,46 @@ if (n8nEnabled) {
       '',
       'If you want to disable n8n, set N8N_ENABLED_' + (isProd ? 'PROD' : 'DEV') + '=false'
     ]);
-  } else {
-    n8nConfig = {
-      webhookUrl: n8nWebhookUrl,
-      authToken: n8nAuthToken || null,
-      timeoutMs: parseInt(process.env.N8N_TIMEOUT_MS || '15000', 10),
-      retryCount: parseInt(process.env.N8N_RETRY_COUNT || '1', 10),
-      retryDelayMs: parseInt(process.env.N8N_RETRY_DELAY_MS || '2000', 10),
-    };
-    
-    console.log(`[N8N] ✅ n8n integration ENABLED for ${appEnv}`);
-    console.log(`[N8N]    Webhook URL: ${n8nWebhookUrl}`);
-    console.log(`[N8N]    URL Type: ${n8nWebhookUrl.includes('/webhook-test') ? '⚠️  TEST (Listen for test event required!)' : '✅ PRODUCTION /webhook/'}`);
-    console.log(`[N8N]    Auth: ${n8nAuthToken ? '***configured***' : 'none'}`);
-    console.log(`[N8N]    Timeout: ${n8nConfig.timeoutMs}ms`);
-    console.log(`[N8N]    Retries: ${n8nConfig.retryCount}`);
   }
+  
+  // Validate webhook URL is NOT using test mode in deployed environments
+  // Test mode (/webhook-test/) requires "Listen for test event" in n8n UI and returns 404 otherwise
+  const isTestWebhook = n8nWebhookUrl.includes('/webhook-test');
+  const allowTestWebhook = process.env.N8N_USE_TEST_WEBHOOK === 'true';
+  
+  if (isTestWebhook && !allowTestWebhook) {
+    fatalError('n8n test webhook not allowed in deployed environment', [
+      `Webhook URL contains '/webhook-test/' (test mode): ${n8nWebhookUrl}`,
+      '',
+      'This will cause 404 errors: "The requested webhook is not registered" (In test mode...)',
+      '',
+      'SOLUTION 1 (Recommended): Use active production webhook',
+      `  Set N8N_WEBHOOK_URL_${isProd ? 'PROD' : 'DEV'}=https://partscanneril.app.n8n.cloud/webhook/parts-search-dev`,
+      '  (Use /webhook/, not /webhook-test/)',
+      '',
+      'SOLUTION 2 (Local testing only): Explicitly allow test webhook',
+      '  Set N8N_USE_TEST_WEBHOOK=true in .env',
+      '  WARNING: Requires "Listen for test event" to be active in n8n UI',
+    ]);
+  }
+  
+  n8nConfig = {
+    webhookUrl: n8nWebhookUrl,
+    authToken: n8nAuthToken || null,
+    timeoutMs: parseInt(process.env.N8N_TIMEOUT_MS || '15000', 10),
+    retryCount: parseInt(process.env.N8N_RETRY_COUNT || '1', 10),
+    retryDelayMs: parseInt(process.env.N8N_RETRY_DELAY_MS || '2000', 10),
+  };
+  
+  console.log(`[N8N] ✅ n8n integration ENABLED for ${appEnv}`);
+  console.log(`[N8N]    Webhook URL: ${n8nWebhookUrl}`);
+  console.log(`[N8N]    URL Type: ${isTestWebhook ? '⚠️  TEST MODE (requires "Listen for test event")' : '✅ ACTIVE /webhook/'}`);
+  if (isTestWebhook) {
+    console.log(`[N8N]    ⚠️  Test webhook explicitly allowed by N8N_USE_TEST_WEBHOOK=true`);
+  }
+  console.log(`[N8N]    Auth: ${n8nAuthToken ? '***configured***' : 'none'}`);
+  console.log(`[N8N]    Timeout: ${n8nConfig.timeoutMs}ms`);
+  console.log(`[N8N]    Retries: ${n8nConfig.retryCount}`);
 } else {
   console.log(`[N8N] ⚠️  n8n integration DISABLED for ${appEnv}`);
   console.log(`[N8N]    To enable, set N8N_ENABLED_${isProd ? 'PROD' : 'DEV'}=true`);

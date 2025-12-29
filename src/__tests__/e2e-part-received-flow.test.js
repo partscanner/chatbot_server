@@ -249,8 +249,14 @@ describe('E2E: Part Description Received → Final State', () => {
         direction: 'outbound',
         text: messageText,
         userId: mockUser._id,
-        source: 'worker_auto_links',
+        source: 'worker',  // Schema allows: 'agent' | 'worker' | 'system'
         providerMessageId: sendResult.messageId,
+        metadata: {
+          origin: 'auto_links',
+          requestId: request.requestId,
+          n8nStatus: n8nResult.status,
+          resultsCount: n8nResult.results.length,
+        },
       });
       executionLog.push(`outbound_message_created: id=${outboundMessage._id}`);
       

@@ -248,8 +248,13 @@ async function processJob(job) {
     direction: 'outbound',
     text: messageText,
     userId,
-    source: 'worker_auto_links',
+    source: 'worker',  // Schema allows: 'agent' | 'worker' | 'system'
     providerMessageId: sendResult.messageId,
+    metadata: {
+      origin: 'auto_links',
+      n8nStatus: n8nResult.status,
+      resultsCount: n8nResult.results.length,
+    },
     createdAt: new Date(),
   });
   
