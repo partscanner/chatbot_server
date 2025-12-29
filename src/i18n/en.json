@@ -30,6 +30,7 @@
   "helpCommand": "ℹ️ How can I help?\n\n1️⃣ Send license plate number (7 digits)\n2️⃣ Describe the part you're looking for\n3️⃣ Send a photo of the part\n\nOur specialists will help you find what you need! 🚗",
   "noResultsHumanFollowup": "We didn't find the part you requested for your vehicle, but our specialist will manually search for it and get back to you soon. 🔍\nPlease wait a few minutes.",
   "systemError": "We're sorry, we encountered a technical issue. 🔧\nPlease try again later or contact our support.",
+  "enqueueFailedRetry": "❌ We couldn't process your request.\n\nPlease send the license plate number (7-8 digits) again and we'll start over.",
   "humanWillSearch": "We haven't found your product yet, but a human assistant will search for it especially for you. 🔍\nWe'll get back to you soon!",
   "processingWithPanel": "Request received! 🔄\nWe're searching for you now.\n\nYou can track progress here:\n{panelUrl}",
   "debugTest": "🧪 This is a test message from the WhatsApp Chatbot Part Scanner API.\n\nIf you received this message, the integration is working correctly!"

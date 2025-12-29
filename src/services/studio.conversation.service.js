@@ -36,15 +36,28 @@ import { buildPanelUrl } from '../utils/panelUrl.js';
  * Normalize vehicle data for AutoLinksRequest
  * Maps `make` → `manufacturer` and ensures required fields
  * 
+ * Normalization rules:
+ * - manufacturer: vehicle.manufacturer || vehicle.make || ''
+ * - year: convert to string (number → string) - required by payload validator
+ * - plate: vehicle.plate || fallbackPlate || ''
+ * 
  * @param {object} vehicle - Raw vehicle object from user.lastVehicle
  * @param {string} fallbackPlate - Fallback plate from user.lastPlate
- * @returns {object} Normalized vehicle with manufacturer
+ * @returns {object} Normalized vehicle with manufacturer and year as strings
  */
 function normalizeVehicleForEnqueue(vehicle, fallbackPlate = '') {
+  // Normalize year to string (handle both string and number inputs)
+  let yearStr = '';
+  if (vehicle.year) {
+    yearStr = typeof vehicle.year === 'number' 
+      ? String(vehicle.year) 
+      : String(vehicle.year).trim();
+  }
+  
   const normalized = {
     plate: vehicle.plate || fallbackPlate || '',
     manufacturer: vehicle.manufacturer || vehicle.make || '',
-    year: vehicle.year || '',
+    year: yearStr,
     model: vehicle.model || '',
     color: vehicle.color || '',
     kinui_mishari: vehicle.kinui_mishari || ''
@@ -470,37 +483,21 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
       
-      // Phase 2: Check if EnqueueError with requestId
-      if (err instanceof EnqueueError && err.requestId) {
-        console.log(`[StudioConvo][rid:${rid}] ⚠️  Enqueue failed but requestId available: ${err.requestId}`);
-        
-        const panelUrl = buildPanelUrl(err.requestId);
-        const errorMessage = getMessage(user.language || 'he', 'systemError', {});
-        
-        const reply = panelUrl
-          ? `${errorMessage}\n\nתוכל לעקוב אחר הבקשה כאן:\n${panelUrl}`
-          : errorMessage;
-        
-        user.state = 'idle';
-        await user.save();
-        
-        return {
-          reply,
-          handoff: false,
-          handoff_message: null,
-        };
+      // Enqueue failed - do NOT return panel URL (job was not successfully enqueued)
+      // Instead, provide actionable instructions to retry
+      if (err instanceof EnqueueError) {
+        console.error(`[StudioConvo][rid:${rid}] ⚠️  EnqueueError: code=${err.code}, requestId=${err.requestId || 'none'}`);
       }
       
-      // No requestId - generic system error
-      console.error(`[StudioConvo][rid:${rid}] ❌ No requestId available - cannot provide panel URL`);
+      // Return actionable retry message (no panel URL)
+      const retryMessage = getMessage(user.language || 'he', 'enqueueFailedRetry', {});
       
-      const systemError = getMessage(user.language || 'he', 'systemError', {});
-      
+      // Reset user to idle so they can restart the flow
       user.state = 'idle';
       await user.save();
       
       return {
-        reply: systemError,
+        reply: retryMessage,
         handoff: false,
         handoff_message: null,
       };
@@ -612,37 +609,21 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
       
-      // Phase 2: Check if EnqueueError with requestId
-      if (err instanceof EnqueueError && err.requestId) {
-        console.log(`[StudioConvo][rid:${rid}] ⚠️  Enqueue failed but requestId available: ${err.requestId}`);
-        
-        const panelUrl = buildPanelUrl(err.requestId);
-        const errorMessage = getMessage(user.language || 'he', 'systemError', {});
-        
-        const reply = panelUrl
-          ? `${errorMessage}\n\nתוכל לעקוב אחר הבקשה כאן:\n${panelUrl}`
-          : errorMessage;
-        
-        user.state = 'idle';
-        await user.save();
-        
-        return {
-          reply,
-          handoff: false,
-          handoff_message: null,
-        };
+      // Enqueue failed - do NOT return panel URL (job was not successfully enqueued)
+      // Instead, provide actionable instructions to retry
+      if (err instanceof EnqueueError) {
+        console.error(`[StudioConvo][rid:${rid}] ⚠️  EnqueueError: code=${err.code}, requestId=${err.requestId || 'none'}`);
       }
       
-      // No requestId - generic system error
-      console.error(`[StudioConvo][rid:${rid}] ❌ No requestId available - cannot provide panel URL`);
+      // Return actionable retry message (no panel URL)
+      const retryMessage = getMessage(user.language || 'he', 'enqueueFailedRetry', {});
       
-      const systemError = getMessage(user.language || 'he', 'systemError', {});
-      
+      // Reset user to idle so they can restart the flow
       user.state = 'idle';
       await user.save();
       
       return {
-        reply: systemError,
+        reply: retryMessage,
         handoff: false,
         handoff_message: null,
       };

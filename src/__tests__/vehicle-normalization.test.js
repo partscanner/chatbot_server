@@ -10,10 +10,18 @@ import assert from 'node:assert/strict';
 
 // Mock helper function (extracted from studio.conversation.service.js for testing)
 function normalizeVehicleForEnqueue(vehicle, fallbackPlate = '') {
+  // Normalize year to string (handle both string and number inputs)
+  let yearStr = '';
+  if (vehicle.year) {
+    yearStr = typeof vehicle.year === 'number' 
+      ? String(vehicle.year) 
+      : String(vehicle.year).trim();
+  }
+  
   const normalized = {
     plate: vehicle.plate || fallbackPlate || '',
     manufacturer: vehicle.manufacturer || vehicle.make || '',
-    year: vehicle.year || '',
+    year: yearStr,
     model: vehicle.model || '',
     color: vehicle.color || '',
     kinui_mishari: vehicle.kinui_mishari || ''
@@ -105,6 +113,48 @@ describe('Vehicle Normalization for AutoLinksRequest', () => {
     assert.strictEqual(normalized.manufacturer, 'Honda');
     assert.strictEqual(normalized.color, 'Blue');
     assert.strictEqual(normalized.kinui_mishari, 'Civic LX');
+  });
+  
+  test('Converts year from number to string (payload validator requires string)', () => {
+    const rawVehicle = {
+      make: 'קיה',
+      model: 'SPORTAGE',
+      year: 2017,  // ← NUMBER input
+      plate: '1234567'
+    };
+    
+    const normalized = normalizeVehicleForEnqueue(rawVehicle);
+    
+    assert.strictEqual(normalized.year, '2017', 'Should convert number to string');
+    assert.strictEqual(typeof normalized.year, 'string', 'year must be string type');
+  });
+  
+  test('Handles year as string (already correct format)', () => {
+    const rawVehicle = {
+      make: 'Toyota',
+      model: 'Corolla',
+      year: '2015',  // ← STRING input
+      plate: '9876543'
+    };
+    
+    const normalized = normalizeVehicleForEnqueue(rawVehicle);
+    
+    assert.strictEqual(normalized.year, '2015');
+    assert.strictEqual(typeof normalized.year, 'string');
+  });
+  
+  test('Handles missing year (returns empty string)', () => {
+    const rawVehicle = {
+      make: 'BMW',
+      model: 'X5',
+      // No year
+      plate: '5555555'
+    };
+    
+    const normalized = normalizeVehicleForEnqueue(rawVehicle);
+    
+    assert.strictEqual(normalized.year, '', 'Should be empty string when year missing');
+    assert.strictEqual(typeof normalized.year, 'string', 'year must always be string type');
   });
 });
 
