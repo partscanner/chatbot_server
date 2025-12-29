@@ -118,20 +118,23 @@ async function sendViaMeta(recipientPhone, messageText) {
 /**
  * Send auto-links message to user
  * 
+ * Phase 3: Updated to support null conversationId (conversation created AFTER send)
+ * 
  * @param {Object} params
  * @param {string} params.userPhone - User's phone number (normalized)
  * @param {string} params.messageText - Message content to send
- * @param {string} params.conversationId - Conversation MongoDB ObjectId
+ * @param {string|null} params.conversationId - Conversation MongoDB ObjectId (Phase 3: can be null)
  * @param {string} params.userId - User MongoDB ObjectId
  * @param {string} [params.jobId] - BullMQ job ID (for tracking)
+ * @param {string} [params.requestId] - AutoLinksRequest ID (for tracking)
  * @returns {Promise<{ success: boolean, messageId?: string, error?: string, dryRun?: boolean }>}
  */
 export async function sendAutoLinksMessage(params) {
-  const { userPhone, messageText, conversationId, userId, jobId } = params;
+  const { userPhone, messageText, conversationId, userId, jobId, requestId } = params;
   
   console.log('[OUTBOUND] 📤 Sending auto-links message');
   console.log(`[OUTBOUND]    To: ${userPhone}`);
-  console.log(`[OUTBOUND]    ConversationId: ${conversationId}`);
+  console.log(`[OUTBOUND]    ConversationId: ${conversationId || 'null (Phase 3)'}`);
   console.log(`[OUTBOUND]    JobId: ${jobId || 'N/A'}`);
   console.log(`[OUTBOUND]    Provider: ${config.messagingProvider}`);
   console.log(`[OUTBOUND]    Dry-run: ${DRY_RUN_MODE}`);
@@ -143,42 +146,47 @@ export async function sendAutoLinksMessage(params) {
       console.log(`[OUTBOUND]    Message length: ${messageText.length} chars`);
       console.log(`[OUTBOUND]    Message preview: ${messageText.substring(0, 100)}...`);
       
-      // Simulate message persistence
+      // Phase 3: Only persist if conversationId exists (conversation created after send)
       let persistedMessageId = null;
-      try {
-        const messageDoc = await ConversationMessage.create({
-          conversationId,
-          direction: 'outbound',
-          text: messageText,
-          userId,
-          agentId: null,
-          source: 'worker',
-          providerMessageId: `dry-run-${Date.now()}`,
-          metadata: {
-            jobId: jobId || null,
-            provider: config.messagingProvider,
-            dryRun: true,
-          },
-        });
+      if (conversationId) {
+        try {
+          const messageDoc = await ConversationMessage.create({
+            conversationId,
+            direction: 'outbound',
+            text: messageText,
+            userId,
+            agentId: null,
+            source: 'worker',
+            providerMessageId: `dry-run-${Date.now()}`,
+            metadata: {
+              jobId: jobId || null,
+              requestId: requestId || null,
+              provider: config.messagingProvider,
+              dryRun: true,
+            },
+          });
+          
+          persistedMessageId = messageDoc._id.toString();
+          console.log(`[OUTBOUND] ✅ DRY-RUN: Message persisted: ${persistedMessageId}`);
+        } catch (err) {
+          console.error(`[OUTBOUND] ⚠️  DRY-RUN: Failed to persist message: ${err.message}`);
+        }
         
-        persistedMessageId = messageDoc._id.toString();
-        console.log(`[OUTBOUND] ✅ DRY-RUN: Message persisted: ${persistedMessageId}`);
-      } catch (err) {
-        console.error(`[OUTBOUND] ⚠️  DRY-RUN: Failed to persist message: ${err.message}`);
-      }
-      
-      // Simulate conversation update
-      try {
-        await Conversation.findByIdAndUpdate(conversationId, {
-          lastMessageAt: new Date(),
-          lastMessagePreview: messageText.substring(0, 100),
-          lastMessageDirection: 'outbound',
-          lastOutboundAt: new Date(),
-        });
-        
-        console.log(`[OUTBOUND] ✅ DRY-RUN: Conversation metadata updated`);
-      } catch (err) {
-        console.error(`[OUTBOUND] ⚠️  DRY-RUN: Failed to update conversation: ${err.message}`);
+        // Simulate conversation update
+        try {
+          await Conversation.findByIdAndUpdate(conversationId, {
+            lastMessageAt: new Date(),
+            lastMessagePreview: messageText.substring(0, 100),
+            lastMessageDirection: 'outbound',
+            lastOutboundAt: new Date(),
+          });
+          
+          console.log(`[OUTBOUND] ✅ DRY-RUN: Conversation metadata updated`);
+        } catch (err) {
+          console.error(`[OUTBOUND] ⚠️  DRY-RUN: Failed to update conversation: ${err.message}`);
+        }
+      } else {
+        console.log(`[OUTBOUND] ⏭️  DRY-RUN: Skipping persistence (conversationId is null - Phase 3)`);
       }
       
       return {
@@ -212,43 +220,48 @@ export async function sendAutoLinksMessage(params) {
     console.log(`[OUTBOUND] ✅ Message sent successfully (${elapsedMs}ms)`);
     console.log(`[OUTBOUND]    Provider Message ID: ${result.messageId || 'N/A'}`);
     
-    // Persist outbound message to ConversationMessage collection
+    // Phase 3: Only persist if conversationId exists (conversation created after send)
     let persistedMessageId = null;
-    try {
-      const messageDoc = await ConversationMessage.create({
-        conversationId,
-        direction: 'outbound',
-        text: messageText,
-        userId,
-        agentId: null, // Auto-links are from system, not a specific agent
-        source: 'worker',
-        providerMessageId: result.messageId || null,
-        metadata: {
-          jobId: jobId || null,
-          provider: config.messagingProvider,
-        },
-      });
+    if (conversationId) {
+      try {
+        const messageDoc = await ConversationMessage.create({
+          conversationId,
+          direction: 'outbound',
+          text: messageText,
+          userId,
+          agentId: null, // Auto-links are from system, not a specific agent
+          source: 'worker',
+          providerMessageId: result.messageId || null,
+          metadata: {
+            jobId: jobId || null,
+            requestId: requestId || null,
+            provider: config.messagingProvider,
+          },
+        });
+        
+        persistedMessageId = messageDoc._id.toString();
+        console.log(`[OUTBOUND] ✅ Message persisted: ${persistedMessageId}`);
+      } catch (err) {
+        console.error(`[OUTBOUND] ⚠️  Failed to persist message: ${err.message}`);
+        // Non-critical: message was sent, just not persisted
+      }
       
-      persistedMessageId = messageDoc._id.toString();
-      console.log(`[OUTBOUND] ✅ Message persisted: ${persistedMessageId}`);
-    } catch (err) {
-      console.error(`[OUTBOUND] ⚠️  Failed to persist message: ${err.message}`);
-      // Non-critical: message was sent, just not persisted
-    }
-    
-    // Update conversation metadata
-    try {
-      await Conversation.findByIdAndUpdate(conversationId, {
-        lastMessageAt: new Date(),
-        lastMessagePreview: messageText.substring(0, 100),
-        lastMessageDirection: 'outbound',
-        lastOutboundAt: new Date(),
-      });
-      
-      console.log(`[OUTBOUND] ✅ Conversation metadata updated`);
-    } catch (err) {
-      console.error(`[OUTBOUND] ⚠️  Failed to update conversation: ${err.message}`);
-      // Non-critical
+      // Update conversation metadata
+      try {
+        await Conversation.findByIdAndUpdate(conversationId, {
+          lastMessageAt: new Date(),
+          lastMessagePreview: messageText.substring(0, 100),
+          lastMessageDirection: 'outbound',
+          lastOutboundAt: new Date(),
+        });
+        
+        console.log(`[OUTBOUND] ✅ Conversation metadata updated`);
+      } catch (err) {
+        console.error(`[OUTBOUND] ⚠️  Failed to update conversation: ${err.message}`);
+        // Non-critical
+      }
+    } else {
+      console.log(`[OUTBOUND] ⏭️  Skipping persistence (conversationId is null - Phase 3)`);
     }
     
     return {
