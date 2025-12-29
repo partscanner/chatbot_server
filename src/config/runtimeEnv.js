@@ -299,6 +299,13 @@ const studioWebhookSecret = optionalEnvVar(
   null
 );
 
+// ─── Phase 2: Panel Base URL (for panel-first auto-links) ───
+const panelBaseUrl = optionalEnvVar(
+  'PANEL_BASE_URL_DEV',
+  'PANEL_BASE_URL_PROD',
+  isDev ? 'http://localhost:4000' : null
+);
+
 // ─── Optional: CORS ───
 const allowedOriginsRaw = optionalEnvVar(
   'ALLOWED_ORIGINS_DEV',
@@ -543,6 +550,20 @@ if (autoLinksAsyncEnabled && !redisUrl) {
   ]);
 }
 
+// Phase 2: Validate panel URL for production if async enabled
+if (autoLinksAsyncEnabled && isProd && !panelBaseUrl) {
+  fatalError('Panel configuration missing for async auto-links in production', [
+    'AUTO_LINKS_ASYNC_ENABLED_PROD=true requires PANEL_BASE_URL_PROD',
+    'Set PANEL_BASE_URL_PROD in .env',
+    '',
+    'Example:',
+    '  PANEL_BASE_URL_PROD=https://panel.partscanner.co.il',
+    '',
+    'Or disable async auto-links:',
+    '  AUTO_LINKS_ASYNC_ENABLED_PROD=false',
+  ]);
+}
+
 // Redis connection options
 const redisMaxRetriesPerRequest = parseInt(
   process.env.REDIS_MAX_RETRIES_PER_REQUEST || '3',
@@ -746,6 +767,11 @@ const config = {
   // Phase 0: Auto-Links Async Feature Flag
   autoLinks: {
     asyncEnabled: autoLinksAsyncEnabled,
+  },
+
+  // Phase 2: Panel Base URL
+  panel: {
+    baseUrl: panelBaseUrl,
   },
 };
 

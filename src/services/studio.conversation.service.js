@@ -24,10 +24,13 @@ import { createHandoffConversation, handleHumanModeMessage } from './human.hando
 import { notifyNewPartRequest } from './notification.service.js';
 import { shortId } from '../utils/requestId.js';
 import { executePreHandoff } from './preHandoff.service.js';
+import AutoLinksRequest from '../models/AutoLinksRequest.js';
 import { formatN8nResults, hasResults } from '../utils/formatN8nResults.js';
 import { emitPreHandoffResult } from './socket.service.js';
 import config from '../config/runtimeEnv.js';
 import { enqueueAutoLinksSend } from '../infrastructure/queue/enqueueService.js';
+import { EnqueueError } from '../infrastructure/queue/EnqueueError.js';
+import { buildPanelUrl } from '../utils/panelUrl.js';
 
 /**
  * Build agent summary line for automation status.
@@ -386,37 +389,36 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
   
   console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
   
-  // Phase 1: Check if async auto-links is enabled
+  // Phase 2: Check if async auto-links is enabled
   if (config.autoLinks.asyncEnabled) {
     console.log(`[StudioConvo][rid:${rid}] 🚀 Async auto-links ENABLED - enqueueing job`);
     
     try {
-      // Create handoff conversation first to get conversationId
+      // Phase 2: NO conversation creation in webhook (worker will create it in Phase 3)
       const vehicle = user.lastVehicle || {};
-      const conversation = await createHandoffConversation(
-        user,
-        partDescription,
-        vehicle,
-        null, // preHandoffResult will be added by worker
-        '', // agentSummary will be set by worker
-        requestId
-      );
       
       // Enqueue the job for async processing
       const enqueueResult = await enqueueAutoLinksSend({
         userId: user._id.toString(),
         userPhone: user.phone,
-        conversationId: conversation._id.toString(),
+        // Phase 2: conversationId removed
         plate: vehicle.plate || user.lastPlate || '',
         partDescription,
         vehicle,
+        language: user.language || 'he',
+        webhookRequestId: requestId,
       });
       
       console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
-      console.log(`[StudioConvo][rid:${rid}] ✅ Conversation created: ${conversation._id}`);
+      console.log(`[StudioConvo][rid:${rid}] ✅ RequestId: ${enqueueResult.requestId}`);
       
-      // Return "processing" message to user immediately
-      const processingMessage = getMessage(user.language || 'he', 'partReceivedProcessing', {});
+      // Phase 2: Return panel URL to user
+      const panelUrl = buildPanelUrl(enqueueResult.requestId);
+      const processingMessage = getMessage(
+        user.language || 'he',
+        'processingWithPanel',
+        { panelUrl }
+      );
       
       // Reset user state
       user.state = 'idle';
@@ -429,152 +431,57 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
       };
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
-      console.log(`[StudioConvo][rid:${rid}] ⚠️  Falling back to synchronous processing`);
-      // Fall through to synchronous processing below
+      
+      // Phase 2: Check if EnqueueError with requestId
+      if (err instanceof EnqueueError && err.requestId) {
+        console.log(`[StudioConvo][rid:${rid}] ⚠️  Enqueue failed but requestId available: ${err.requestId}`);
+        
+        const panelUrl = buildPanelUrl(err.requestId);
+        const errorMessage = getMessage(user.language || 'he', 'systemError', {});
+        
+        const reply = panelUrl
+          ? `${errorMessage}\n\nתוכל לעקוב אחר הבקשה כאן:\n${panelUrl}`
+          : errorMessage;
+        
+        user.state = 'idle';
+        await user.save();
+        
+        return {
+          reply,
+          handoff: false,
+          handoff_message: null,
+        };
+      }
+      
+      // No requestId - generic system error
+      console.error(`[StudioConvo][rid:${rid}] ❌ No requestId available - cannot provide panel URL`);
+      
+      const systemError = getMessage(user.language || 'he', 'systemError', {});
+      
+      user.state = 'idle';
+      await user.save();
+      
+      return {
+        reply: systemError,
+        handoff: false,
+        handoff_message: null,
+      };
     }
   }
   
-  // Synchronous path (fallback or when async is disabled)
-  console.log(`[StudioConvo][rid:${rid}] 🔄 Using synchronous auto-links processing`);
+  // Phase 2: If async is disabled, return simple acknowledgment
+  // (Synchronous fallback path removed - worker handles all link production)
+  console.log(`[StudioConvo][rid:${rid}] ℹ️  Async auto-links DISABLED - returning simple acknowledgment`);
   
-  // Phase 2: Execute pre-handoff automation (n8n) BEFORE creating handoff conversation
-  console.log(`[StudioConvo][rid:${rid}] 🔄 Executing pre-handoff automation (n8n)...`);
-  const preHandoffResult = await executePreHandoff(user, partDescription, requestId);
-  console.log(`[StudioConvo][rid:${rid}] 🔄 Pre-handoff result: ${preHandoffResult.status}`);
+  const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
   
-  // Phase 2 Patch: Build agent summary with automation status for fallback visibility
-  const automationStatusLine = buildAutomationStatusLine(preHandoffResult);
-  const agentSummary = automationStatusLine;
-  
-  const vehicle = user.lastVehicle || {};
-  
-  // Build customer reply based on n8n results and notification status
-  let customerReply;
-  
-  if (preHandoffResult.customerNotified) {
-    // NO_RESULTS scenario - send specific Spanish message
-    console.log(`[StudioConvo][rid:${rid}] ⚠️  NO_RESULTS - sending fallback message (${preHandoffResult.customerMessageKey})`);
-    customerReply = preHandoffResult.customerMessageText;
-  } else if (hasResults(preHandoffResult.results)) {
-    // n8n returned results with URLs - format them for WhatsApp
-    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results with URLs`);
-    const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
-    const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
-    customerReply = `${formattedResults}\n\n${ackMessage}`;
-  } else {
-    // Disabled or other edge case - use neutral acknowledgment
-    console.log(`[StudioConvo][rid:${rid}] ℹ️  Using neutral acknowledgment (status: ${preHandoffResult.status})`);
-    customerReply = getMessage(user.language || 'he', 'partReceivedNeutral', {});
-  }
-  
-  console.log(`[StudioConvo][rid:${rid}] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo][rid:${rid}] 🤝 Creating handoff conversation for agent dashboard`);
-  
-  // Create handoff conversation for agent dashboard (ALWAYS happens, even if n8n failed)
-  // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
-  let conversationId = null;
-  try {
-    const handoffResult = await createHandoffConversation(user, partDescription, agentSummary, requestId);
-    
-    // Guard: Ensure handoffResult exists and has conversation
-    if (!handoffResult || !handoffResult.conversation) {
-      throw new Error('createHandoffConversation returned invalid result');
-    }
-    
-    const conversation = handoffResult.conversation;
-    conversationId = conversation._id.toString();
-    console.log(`[StudioConvo][rid:${rid}] ✅ Handoff conversation created: ${conversationId}`);
-    
-    // Phase 2: Persist pre-handoff result to conversation
-    conversation.preHandoff = {
-      n8n: preHandoffResult
-    };
-    
-    // Phase 3: Set derived automation flags for easy agent dashboard filtering
-    conversation.automation = {
-      n8nStatus: preHandoffResult.status,
-      autoResultsSent: preHandoffResult.status === 'success_with_results',
-      failure: preHandoffResult.status === 'failed'
-    };
-    
-    await conversation.save();
-    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result persisted to conversation`);
-    
-    // Phase 2: Emit pre-handoff result to agent dashboard
-    emitPreHandoffResult(conversationId, preHandoffResult, requestId);
-    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result emitted to agents`);
-    
-  } catch (error) {
-    console.error(`[StudioConvo][rid:${rid}] ❌ Error creating handoff conversation:`, error);
-    // Don't fail the whole flow, just log
-  }
-  
-  // Reset state to idle for next conversation
   user.state = 'idle';
   await user.save();
   
-  // Create PartRequest record for tracking (legacy, still used)
-  try {
-    // Find or create a session for this user
-    let session = await Session.findOne({ user: user._id, status: 'active' });
-    if (!session) {
-      session = await Session.create({
-        user: user._id,
-        state: 'AWAITING_PART',
-        status: 'active',
-        mode: 'BOT',
-        licensePlate: user.lastPlate,
-        vehicleMake: vehicle.make,
-        vehicleModel: vehicle.model,
-        vehicleYear: vehicle.year,
-        vehicleColor: vehicle.color,
-        language: user.language || 'he'
-      });
-    }
-    
-    const partRequest = await PartRequest.create({
-      user: user._id,
-      session: session._id,
-      vehicle: {
-        plate: user.lastPlate,
-        make: vehicle.make,
-        model: vehicle.model,
-        year: vehicle.year,
-        color: vehicle.color,
-        isActiveData: true
-      },
-      partDescription: partDescription,
-      origin: 'studio',
-      agentSummary: agentSummary,
-      status: 'pending',
-      lastBotInteractionAt: new Date(),
-      lastUserMessageAt: new Date(),
-      hasUnreadAfterBot: false
-    });
-    
-    // Mark session as HUMAN mode for handoff
-    session.mode = 'HUMAN';
-    await session.save();
-    
-    console.log(`[StudioConvo] PartRequest created, session marked for handoff`);
-    console.log(`[StudioConvo] ✅ PartRequest ID: ${partRequest._id}, triggering notification...`);
-    
-    // Trigger internal notification (non-blocking)
-    // This sends email to team when customer creates part request via Studio flow
-    notifyNewPartRequest(partRequest, user, session).catch(error => {
-      console.error(`[StudioConvo] ❌ Notification failed for PartRequest ${partRequest._id}:`, error.message);
-    });
-    
-  } catch (error) {
-    console.error(`[StudioConvo] Error creating PartRequest:`, error);
-    // Don't fail the whole flow, just log
-  }
-  
-  // Return: customerReply goes to WhatsApp user, no formatted summary (frontend builds panel)
   return {
-    reply: customerReply,
-    handoff: true,
-    handoff_message: null
+    reply: ackMessage,
+    handoff: false,
+    handoff_message: null,
   };
 }
 
@@ -607,37 +514,36 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   
   console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
   
-  // Phase 1: Check if async auto-links is enabled
+  // Phase 2: Check if async auto-links is enabled
   if (config.autoLinks.asyncEnabled) {
     console.log(`[StudioConvo][rid:${rid}] 🚀 Async auto-links ENABLED - enqueueing job`);
     
     try {
-      // Create handoff conversation first to get conversationId
+      // Phase 2: NO conversation creation in webhook (worker will create it in Phase 3)
       const vehicle = user.lastVehicle || {};
-      const conversation = await createHandoffConversation(
-        user,
-        partDescription,
-        vehicle,
-        null, // preHandoffResult will be added by worker
-        '', // agentSummary will be set by worker
-        requestId
-      );
       
       // Enqueue the job for async processing
       const enqueueResult = await enqueueAutoLinksSend({
         userId: user._id.toString(),
         userPhone: user.phone,
-        conversationId: conversation._id.toString(),
+        // Phase 2: conversationId removed
         plate: vehicle.plate || user.lastPlate || '',
         partDescription,
         vehicle,
+        language: user.language || 'he',
+        webhookRequestId: requestId,
       });
       
       console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
-      console.log(`[StudioConvo][rid:${rid}] ✅ Conversation created: ${conversation._id}`);
+      console.log(`[StudioConvo][rid:${rid}] ✅ RequestId: ${enqueueResult.requestId}`);
       
-      // Return "processing" message to user immediately
-      const processingMessage = getMessage(user.language || 'he', 'partReceivedProcessing', {});
+      // Phase 2: Return panel URL to user
+      const panelUrl = buildPanelUrl(enqueueResult.requestId);
+      const processingMessage = getMessage(
+        user.language || 'he',
+        'processingWithPanel',
+        { panelUrl }
+      );
       
       // Reset user state
       user.state = 'idle';
@@ -650,152 +556,57 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
       };
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
-      console.log(`[StudioConvo][rid:${rid}] ⚠️  Falling back to synchronous processing`);
-      // Fall through to synchronous processing below
+      
+      // Phase 2: Check if EnqueueError with requestId
+      if (err instanceof EnqueueError && err.requestId) {
+        console.log(`[StudioConvo][rid:${rid}] ⚠️  Enqueue failed but requestId available: ${err.requestId}`);
+        
+        const panelUrl = buildPanelUrl(err.requestId);
+        const errorMessage = getMessage(user.language || 'he', 'systemError', {});
+        
+        const reply = panelUrl
+          ? `${errorMessage}\n\nתוכל לעקוב אחר הבקשה כאן:\n${panelUrl}`
+          : errorMessage;
+        
+        user.state = 'idle';
+        await user.save();
+        
+        return {
+          reply,
+          handoff: false,
+          handoff_message: null,
+        };
+      }
+      
+      // No requestId - generic system error
+      console.error(`[StudioConvo][rid:${rid}] ❌ No requestId available - cannot provide panel URL`);
+      
+      const systemError = getMessage(user.language || 'he', 'systemError', {});
+      
+      user.state = 'idle';
+      await user.save();
+      
+      return {
+        reply: systemError,
+        handoff: false,
+        handoff_message: null,
+      };
     }
   }
   
-  // Synchronous path (fallback or when async is disabled)
-  console.log(`[StudioConvo][rid:${rid}] 🔄 Using synchronous auto-links processing`);
+  // Phase 2: If async is disabled, return simple acknowledgment
+  // (Synchronous fallback path removed - worker handles all link production)
+  console.log(`[StudioConvo][rid:${rid}] ℹ️  Async auto-links DISABLED - returning simple acknowledgment`);
   
-  // Phase 2: Execute pre-handoff automation (n8n) BEFORE creating handoff conversation
-  console.log(`[StudioConvo][rid:${rid}] 🔄 Executing pre-handoff automation (n8n)...`);
-  const preHandoffResult = await executePreHandoff(user, partDescription, requestId);
-  console.log(`[StudioConvo][rid:${rid}] 🔄 Pre-handoff result: ${preHandoffResult.status}`);
+  const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
   
-  // Phase 2 Patch: Build agent summary with automation status for fallback visibility
-  const automationStatusLine = buildAutomationStatusLine(preHandoffResult);
-  const agentSummary = automationStatusLine;
-  
-  const vehicle = user.lastVehicle || {};
-  
-  // Build customer reply based on n8n results and notification status
-  let customerReply;
-  
-  if (preHandoffResult.customerNotified) {
-    // NO_RESULTS scenario - send specific Spanish message
-    console.log(`[StudioConvo][rid:${rid}] ⚠️  NO_RESULTS - sending fallback message (${preHandoffResult.customerMessageKey})`);
-    customerReply = preHandoffResult.customerMessageText;
-  } else if (hasResults(preHandoffResult.results)) {
-    // n8n returned results with URLs - format them for WhatsApp
-    console.log(`[StudioConvo][rid:${rid}] 🎉 n8n returned ${preHandoffResult.results.length} results with URLs`);
-    const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
-    const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
-    customerReply = `${formattedResults}\n\n${ackMessage}`;
-  } else {
-    // Disabled or other edge case - use neutral acknowledgment
-    console.log(`[StudioConvo][rid:${rid}] ℹ️  Using neutral acknowledgment (status: ${preHandoffResult.status})`);
-    customerReply = getMessage(user.language || 'he', 'partReceivedNeutral', {});
-  }
-  
-  console.log(`[StudioConvo][rid:${rid}] 📱 Customer reply (sent to WhatsApp): "${customerReply.substring(0, 80)}..."`);
-  console.log(`[StudioConvo][rid:${rid}] 🤝 Creating handoff conversation for agent dashboard`);
-  
-  // Create handoff conversation for agent dashboard (ALWAYS happens, even if n8n failed)
-  // Frontend will compose rich summary from structured fields (part, vehicle, plate, phone)
-  let conversationId = null;
-  try {
-    const handoffResult = await createHandoffConversation(user, partDescription, agentSummary, requestId);
-    
-    // Guard: Ensure handoffResult exists and has conversation
-    if (!handoffResult || !handoffResult.conversation) {
-      throw new Error('createHandoffConversation returned invalid result');
-    }
-    
-    const conversation = handoffResult.conversation;
-    conversationId = conversation._id.toString();
-    console.log(`[StudioConvo][rid:${rid}] ✅ Handoff conversation created: ${conversationId}`);
-    
-    // Phase 2: Persist pre-handoff result to conversation
-    conversation.preHandoff = {
-      n8n: preHandoffResult
-    };
-    
-    // Phase 3: Set derived automation flags for easy agent dashboard filtering
-    conversation.automation = {
-      n8nStatus: preHandoffResult.status,
-      autoResultsSent: preHandoffResult.status === 'success_with_results',
-      failure: preHandoffResult.status === 'failed'
-    };
-    
-    await conversation.save();
-    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result persisted to conversation`);
-    
-    // Phase 2: Emit pre-handoff result to agent dashboard
-    emitPreHandoffResult(conversationId, preHandoffResult, requestId);
-    console.log(`[StudioConvo][rid:${rid}] ✅ Pre-handoff result emitted to agents`);
-    
-  } catch (error) {
-    console.error(`[StudioConvo][rid:${rid}] ❌ Error creating handoff conversation:`, error);
-    // Don't fail the whole flow, just log
-  }
-  
-  // Reset state to idle for next conversation
   user.state = 'idle';
   await user.save();
   
-  // Create PartRequest record for tracking (legacy, still used)
-  try {
-    // Find or create a session for this user
-    let session = await Session.findOne({ user: user._id, status: 'active' });
-    if (!session) {
-      session = await Session.create({
-        user: user._id,
-        state: 'AWAITING_PART',
-        status: 'active',
-        mode: 'BOT',
-        licensePlate: user.lastPlate,
-        vehicleMake: vehicle.make,
-        vehicleModel: vehicle.model,
-        vehicleYear: vehicle.year,
-        vehicleColor: vehicle.color,
-        language: user.language || 'he'
-      });
-    }
-    
-    const partRequest = await PartRequest.create({
-      user: user._id,
-      session: session._id,
-      vehicle: {
-        plate: user.lastPlate,
-        make: vehicle.make,
-        model: vehicle.model,
-        year: vehicle.year,
-        color: vehicle.color,
-        isActiveData: true
-      },
-      partDescription: partDescription,
-      origin: 'studio',
-      agentSummary: agentSummary,
-      status: 'pending',
-      lastBotInteractionAt: new Date(),
-      lastUserMessageAt: new Date(),
-      hasUnreadAfterBot: false
-    });
-    
-    // Mark session as HUMAN mode for handoff
-    session.mode = 'HUMAN';
-    await session.save();
-    
-    console.log(`[StudioConvo] PartRequest created, session marked for handoff`);
-    console.log(`[StudioConvo] ✅ PartRequest ID: ${partRequest._id}, triggering notification...`);
-    
-    // Trigger internal notification (non-blocking)
-    // This sends email to team when customer creates part request via Studio flow
-    notifyNewPartRequest(partRequest, user, session).catch(error => {
-      console.error(`[StudioConvo] ❌ Notification failed for PartRequest ${partRequest._id}:`, error.message);
-    });
-    
-  } catch (error) {
-    console.error(`[StudioConvo] Error creating PartRequest:`, error);
-    // Don't fail the whole flow, just log
-  }
-  
-  // Return: customerReply goes to WhatsApp user, no formatted summary (frontend builds panel)
   return {
-    reply: customerReply,
-    handoff: true,
-    handoff_message: null
+    reply: ackMessage,
+    handoff: false,
+    handoff_message: null,
   };
 }
 
