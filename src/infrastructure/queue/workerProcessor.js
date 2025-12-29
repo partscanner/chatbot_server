@@ -142,41 +142,67 @@ export async function processAutoLinksJob(job) {
   let conversation = null;
   
   try {
-    // Step 6: Execute n8n pre-handoff
+    // Step 6: Execute n8n pre-handoff (Phase 3 Final: n8n failure is NOT fatal)
     console.log(`[WORKER] Step 6: Executing n8n pre-handoff...`);
     const startN8n = Date.now();
     
-    preHandoffResult = await executePreHandoff(
-      user,
-      payload.partDescription,
-      payload.webhookRequestId || jobId // Use webhook requestId for correlation
-    );
+    try {
+      preHandoffResult = await executePreHandoff(
+        user,
+        payload.partDescription,
+        payload.webhookRequestId || jobId // Use webhook requestId for correlation
+      );
+      
+      n8nDuration = Date.now() - startN8n;
+      console.log(`[WORKER] ✅ Pre-handoff completed (${n8nDuration}ms)`);
+      console.log(`[WORKER]    Status: ${preHandoffResult.status}`);
+      console.log(`[WORKER]    Results count: ${preHandoffResult.results?.length || 0}`);
+      
+    } catch (n8nError) {
+      // Phase 3 Final: Convert n8n failure to structured result (non-fatal)
+      n8nDuration = Date.now() - startN8n;
+      console.error(`[WORKER] ❌ n8n execution failed: ${n8nError.message}`);
+      console.log(`[WORKER] ⚠️  Converting to controlled failure result (will still send message + create conversation)`);
+      
+      preHandoffResult = {
+        status: 'failed',
+        results: [],
+        errorCode: n8nError.code || 'N8N_ERROR',
+        errorMessage: n8nError.message || 'N8N execution failed',
+        customerNotified: false,
+      };
+      
+      console.log(`[WORKER] ✅ n8n failure handled (${n8nDuration}ms)`);
+      console.log(`[WORKER]    Structured result: status=failed, errorCode=${preHandoffResult.errorCode}`);
+    }
     
-    n8nDuration = Date.now() - startN8n;
-    console.log(`[WORKER] ✅ Pre-handoff completed (${n8nDuration}ms)`);
-    console.log(`[WORKER]    Status: ${preHandoffResult.status}`);
-    console.log(`[WORKER]    Results count: ${preHandoffResult.results?.length || 0}`);
-    
-    // Step 7: Format message for user
+    // Step 7: Format message for user (Phase 3 Final: supports failed/no_links/success)
     console.log(`[WORKER] Step 7: Formatting message...`);
+    const panelUrl = buildPanelUrl(request.requestId);
     
-    if (preHandoffResult.customerNotified) {
+    if (preHandoffResult.status === 'failed') {
+      // Phase 3 Final: n8n failed - send "agent will help" message
+      const humanWillSearchMessage = getMessage(user.language || 'he', 'humanWillSearch', {});
+      messageText = `${humanWillSearchMessage}\n\n🔗 ${panelUrl}`;
+      console.log(`[WORKER]    Using n8n failure message (agent will search)`);
+      
+    } else if (preHandoffResult.customerNotified) {
       // NO_RESULTS scenario - send specific fallback message
       messageText = preHandoffResult.customerMessageText;
       console.log(`[WORKER]    Using fallback message (NO_RESULTS)`);
+      
     } else if (hasResults(preHandoffResult.results)) {
       // n8n returned results with URLs - format them for WhatsApp
       const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
       const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
-      const panelUrl = buildPanelUrl(request.requestId);
       messageText = `${formattedResults}\n\n${ackMessage}\n\n🔗 ${panelUrl}`;
       console.log(`[WORKER]    Formatted ${preHandoffResult.results.length} results`);
+      
     } else {
-      // Disabled or other edge case - use neutral acknowledgment + panel URL
-      const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
-      const panelUrl = buildPanelUrl(request.requestId);
-      messageText = `${ackMessage}\n\n🔗 ${panelUrl}`;
-      console.log(`[WORKER]    Using neutral acknowledgment`);
+      // Phase 3 Final: No links (0 results) - send "no links yet, agent will review" message
+      const humanWillSearchMessage = getMessage(user.language || 'he', 'humanWillSearch', {});
+      messageText = `${humanWillSearchMessage}\n\n🔗 ${panelUrl}`;
+      console.log(`[WORKER]    Using no-links message (agent will search)`);
     }
     
     console.log(`[WORKER] ✅ Message formatted (${messageText.length} chars)`);
@@ -280,23 +306,34 @@ export async function processAutoLinksJob(job) {
     conversation.lastMessageDirection = 'outbound';
     await conversation.save();
     
-    // Step 12: Update AutoLinksRequest with final status
+    // Step 12: Update AutoLinksRequest with final status (Phase 3 Final: distinguish failed/no_links/success)
     console.log(`[WORKER] Step 12: Updating AutoLinksRequest with final status...`);
     
-    if (hasResults(preHandoffResult.results)) {
-      request.setLinksFound(preHandoffResult.results, {
-        n8nDurationMs: n8nDuration,
-        sendDurationMs: sendDuration,
-        conversationId: conversation._id,
-        providerMessageId: sendResult.messageId,
-      });
+    const metadata = {
+      n8nDurationMs: n8nDuration,
+      sendDurationMs: sendDuration,
+      conversationId: conversation._id,
+      providerMessageId: sendResult.messageId,
+    };
+    
+    if (preHandoffResult.status === 'failed') {
+      // Phase 3 Final: n8n failed - set error status but include conversationId (message was sent)
+      request.setError(
+        preHandoffResult.errorCode || 'N8N_FAILED',
+        preHandoffResult.errorMessage || 'N8N execution failed',
+        metadata
+      );
+      console.log(`[WORKER]    Status: error (n8n failed, but message sent + conversation created)`);
+      
+    } else if (hasResults(preHandoffResult.results)) {
+      // Success with links
+      request.setLinksFound(preHandoffResult.results, metadata);
+      console.log(`[WORKER]    Status: links_found (${preHandoffResult.results.length} results)`);
+      
     } else {
-      request.setNoLinks({
-        n8nDurationMs: n8nDuration,
-        sendDurationMs: sendDuration,
-        conversationId: conversation._id,
-        providerMessageId: sendResult.messageId,
-      });
+      // Success but no links (0 results)
+      request.setNoLinks(metadata);
+      console.log(`[WORKER]    Status: no_links (message sent + conversation created)`);
     }
     
     await request.save();
