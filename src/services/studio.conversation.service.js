@@ -33,6 +33,27 @@ import { EnqueueError } from '../infrastructure/queue/EnqueueError.js';
 import { buildPanelUrl } from '../utils/panelUrl.js';
 
 /**
+ * Normalize vehicle data for AutoLinksRequest
+ * Maps `make` → `manufacturer` and ensures required fields
+ * 
+ * @param {object} vehicle - Raw vehicle object from user.lastVehicle
+ * @param {string} fallbackPlate - Fallback plate from user.lastPlate
+ * @returns {object} Normalized vehicle with manufacturer
+ */
+function normalizeVehicleForEnqueue(vehicle, fallbackPlate = '') {
+  const normalized = {
+    plate: vehicle.plate || fallbackPlate || '',
+    manufacturer: vehicle.manufacturer || vehicle.make || '',
+    year: vehicle.year || '',
+    model: vehicle.model || '',
+    color: vehicle.color || '',
+    kinui_mishari: vehicle.kinui_mishari || ''
+  };
+  
+  return normalized;
+}
+
+/**
  * Build agent summary line for automation status.
  * Phase 2 Patch: Add fallback visibility for agents.
  * Phase 3: Make explicit whether user received auto-results.
@@ -395,14 +416,31 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
     
     try {
       // Phase 2: NO conversation creation in webhook (worker will create it in Phase 3)
-      const vehicle = user.lastVehicle || {};
+      const rawVehicle = user.lastVehicle || {};
+      const vehicle = normalizeVehicleForEnqueue(rawVehicle, user.lastPlate);
+      
+      // Defensive guard: manufacturer is required by AutoLinksRequest schema
+      if (!vehicle.manufacturer) {
+        console.error(`[StudioConvo][rid:${rid}] ❌ Missing vehicle.manufacturer after normalization`);
+        console.error(`[StudioConvo][rid:${rid}]    Raw vehicle: ${JSON.stringify(rawVehicle)}`);
+        
+        const errorMessage = getMessage(user.language || 'he', 'systemError', {});
+        user.state = 'idle';
+        await user.save();
+        
+        return {
+          reply: errorMessage,
+          handoff: false,
+          handoff_message: null,
+        };
+      }
       
       // Enqueue the job for async processing
       const enqueueResult = await enqueueAutoLinksSend({
         userId: user._id.toString(),
         userPhone: user.phone,
         // Phase 2: conversationId removed
-        plate: vehicle.plate || user.lastPlate || '',
+        plate: vehicle.plate,
         partDescription,
         vehicle,
         language: user.language || 'he',
@@ -520,14 +558,31 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
     
     try {
       // Phase 2: NO conversation creation in webhook (worker will create it in Phase 3)
-      const vehicle = user.lastVehicle || {};
+      const rawVehicle = user.lastVehicle || {};
+      const vehicle = normalizeVehicleForEnqueue(rawVehicle, user.lastPlate);
+      
+      // Defensive guard: manufacturer is required by AutoLinksRequest schema
+      if (!vehicle.manufacturer) {
+        console.error(`[StudioConvo][rid:${rid}] ❌ Missing vehicle.manufacturer after normalization`);
+        console.error(`[StudioConvo][rid:${rid}]    Raw vehicle: ${JSON.stringify(rawVehicle)}`);
+        
+        const errorMessage = getMessage(user.language || 'he', 'systemError', {});
+        user.state = 'idle';
+        await user.save();
+        
+        return {
+          reply: errorMessage,
+          handoff: false,
+          handoff_message: null,
+        };
+      }
       
       // Enqueue the job for async processing
       const enqueueResult = await enqueueAutoLinksSend({
         userId: user._id.toString(),
         userPhone: user.phone,
         // Phase 2: conversationId removed
-        plate: vehicle.plate || user.lastPlate || '',
+        plate: vehicle.plate,
         partDescription,
         vehicle,
         language: user.language || 'he',
