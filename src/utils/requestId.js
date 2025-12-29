@@ -3,9 +3,14 @@
  * 
  * Provides request correlation ID generation and extraction for end-to-end tracing.
  * Used to trace a single inbound request across controller → service → handoff → socket.
+ * 
+ * Two types of IDs:
+ * 1. Request IDs (UUIDv4) - for internal correlation
+ * 2. Panel Request IDs (crypto-random, URL-safe) - for public panel URLs
  */
 
 import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 
 /**
  * Generate a unique request ID (UUIDv4)
@@ -13,6 +18,37 @@ import { v4 as uuidv4 } from 'uuid';
  */
 export function generateRequestId() {
   return uuidv4();
+}
+
+/**
+ * Generate a secure, URL-safe panel request ID
+ * 
+ * Uses crypto.randomBytes for cryptographic randomness.
+ * Format: "req-" + 22 base64url characters
+ * 
+ * Security analysis:
+ * - 16 random bytes = 128 bits of entropy
+ * - Base64url encoding produces 22 characters (no padding)
+ * - At 1000 requests/sec, collision probability is negligible (<10^-20 per year)
+ * - Safe for public URLs (no guessing attacks feasible)
+ * 
+ * Example: "req-X3kR9mP4qL2wN8vB5tZ7Yp"
+ * 
+ * @returns {string} Secure panel request ID
+ */
+export function generatePanelRequestId() {
+  // Generate 16 random bytes (128 bits of entropy)
+  const randomBytes = crypto.randomBytes(16);
+  
+  // Convert to base64url (URL-safe: no +, /, =)
+  // 16 bytes → 24 base64 chars → 22 chars after removing padding
+  const base64url = randomBytes
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=/g, '');
+  
+  return `req-${base64url}`;
 }
 
 /**
@@ -62,6 +98,7 @@ export function isValidRequestId(id) {
 
 export default {
   generateRequestId,
+  generatePanelRequestId,
   shortId,
   getOrCreateRequestId,
   isValidRequestId

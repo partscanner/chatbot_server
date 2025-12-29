@@ -15,9 +15,9 @@
 
 /**
  * @typedef {Object} AutoLinksJobPayload
+ * @property {string} requestId - Unique request ID for correlation and panel URL
  * @property {string} userId - MongoDB ObjectId of the user (hex string)
  * @property {string} userPhone - User's phone number (normalized, e.g., "972501234567")
- * @property {string} conversationId - MongoDB ObjectId of the conversation (hex string)
  * @property {string} plate - Vehicle license plate number
  * @property {string} partDescription - User's part description text
  * @property {Object} vehicle - Vehicle information object
@@ -26,7 +26,9 @@
  * @property {string} [vehicle.model] - Vehicle model (optional)
  * @property {string} [vehicle.color] - Vehicle color (optional)
  * @property {string} [vehicle.kinui_mishari] - Commercial description (optional)
+ * @property {string} [language] - User language ('he' or 'en')
  * @property {number} timestamp - Job creation timestamp (milliseconds since epoch)
+ * @property {string} [webhookRequestId] - Original webhook request ID for correlation (optional)
  * @property {string} [retryReason] - Reason for retry if this is a retry attempt (optional)
  */
 
@@ -44,6 +46,18 @@ export const QUEUE_NAME = 'auto-links';
 
 /**
  * Job options defaults
+ * 
+ * Phase 1c-1: Final retention policy - immediate removal for both completed and failed jobs
+ * 
+ * Rationale:
+ * - Deterministic jobIds must NEVER block future requests after terminal state
+ * - Failed jobs were blocking re-enqueue after error (user couldn't retry)
+ * - AutoLinksRequest is source of truth for all states (success, failure, error)
+ * - Observability: Use AutoLinksRequest.find({status: 'error'}) for failed job analysis
+ * 
+ * Trade-offs accepted:
+ * - Cannot inspect failed jobs in BullMQ UI after removal
+ * - Mitigation: All failure data stored in AutoLinksRequest (errorCode, errorMessage, timestamps)
  */
 export const JOB_OPTIONS = {
   // Maximum retry attempts
@@ -55,32 +69,27 @@ export const JOB_OPTIONS = {
     delay: 10000, // 10 seconds base delay
   },
   
-  // Cleanup policy
-  removeOnComplete: {
-    count: 100, // Keep last 100 completed jobs for debugging
-    age: 24 * 60 * 60, // Remove completed jobs older than 24 hours (seconds)
-  },
-  
-  removeOnFail: {
-    count: 500, // Keep last 500 failed jobs for analysis
-    age: 7 * 24 * 60 * 60, // Remove failed jobs older than 7 days (seconds)
-  },
+  // Cleanup policy - PHASE 1C-1: Immediate removal for both success and failure
+  removeOnComplete: true,  // Remove immediately on completion
+  removeOnFail: true,      // Remove immediately on failure (PHASE 1C-1: was 1 hour)
 };
 
 /**
- * Generate deterministic job ID for idempotency
+ * Generate deterministic idempotency key
  * 
- * Strategy: conversationId + partDescription hash
- * Rationale:
- * - Same user asking for same part for same vehicle should not create duplicate jobs
- * - If user submits twice in quick succession, only one job is processed
- * - Different part descriptions create different jobs (intentional)
+ * Used for:
+ * - Detecting duplicate requests from the same user for the same part
+ * - Reusing existing AutoLinksRequest records when appropriate
+ * - BullMQ job ID (to prevent duplicate queue jobs)
  * 
- * @param {string} conversationId - Conversation MongoDB ObjectId
+ * NOT used for:
+ * - Panel URLs (use requestId instead - random, unguessable)
+ * 
+ * @param {string} userId - User MongoDB ObjectId
  * @param {string} partDescription - Part description text
- * @returns {string} Deterministic job ID
+ * @returns {string} Deterministic idempotency key
  */
-export function generateJobId(conversationId, partDescription) {
+export function generateIdempotencyKey(userId, partDescription) {
   // Normalize part description: lowercase, trim, remove extra whitespace
   const normalized = partDescription
     .toLowerCase()
@@ -88,7 +97,6 @@ export function generateJobId(conversationId, partDescription) {
     .replace(/\s+/g, ' ');
   
   // Create a simple hash from the normalized description
-  // (BullMQ will use the full jobId, so no collision risk)
   let hash = 0;
   for (let i = 0; i < normalized.length; i++) {
     const char = normalized.charCodeAt(i);
@@ -96,8 +104,26 @@ export function generateJobId(conversationId, partDescription) {
     hash = hash & hash; // Convert to 32-bit integer
   }
   
-  // Format: autolinks:{conversationId}:{hash}
-  return `autolinks:${conversationId}:${Math.abs(hash)}`;
+  // Format: autolinks:{userId-suffix}:{hash}
+  const userIdSuffix = userId.slice(-8);
+  return `autolinks:${userIdSuffix}:${Math.abs(hash)}`;
+}
+
+/**
+ * Generate deterministic job ID for BullMQ idempotency
+ * 
+ * Strategy: Same as idempotencyKey to ensure queue-level deduplication
+ * Rationale:
+ * - Same user asking for same part should not create duplicate jobs
+ * - If user submits twice in quick succession, BullMQ will reject duplicate
+ * - Different part descriptions create different jobs (intentional)
+ * 
+ * @param {string} userId - User MongoDB ObjectId
+ * @param {string} partDescription - Part description text
+ * @returns {string} Deterministic job ID (same format as idempotencyKey)
+ */
+export function generateJobId(userId, partDescription) {
+  return generateIdempotencyKey(userId, partDescription);
 }
 
 /**
@@ -114,16 +140,16 @@ export function validateJobPayload(payload) {
   }
   
   // Required fields
+  if (!payload.requestId || typeof payload.requestId !== 'string') {
+    errors.push('requestId is required and must be a string');
+  }
+  
   if (!payload.userId || typeof payload.userId !== 'string') {
     errors.push('userId is required and must be a string');
   }
   
   if (!payload.userPhone || typeof payload.userPhone !== 'string') {
     errors.push('userPhone is required and must be a string');
-  }
-  
-  if (!payload.conversationId || typeof payload.conversationId !== 'string') {
-    errors.push('conversationId is required and must be a string');
   }
   
   if (!payload.plate || typeof payload.plate !== 'string') {
@@ -146,6 +172,10 @@ export function validateJobPayload(payload) {
     }
   }
   
+  if (payload.language && !['he', 'en'].includes(payload.language)) {
+    errors.push('language must be "he" or "en" if provided');
+  }
+  
   if (!payload.timestamp || typeof payload.timestamp !== 'number') {
     errors.push('timestamp is required and must be a number');
   }
@@ -160,25 +190,29 @@ export function validateJobPayload(payload) {
  * Create a validated job payload
  * 
  * @param {Object} params
+ * @param {string} params.requestId
  * @param {string} params.userId
  * @param {string} params.userPhone
- * @param {string} params.conversationId
  * @param {string} params.plate
  * @param {string} params.partDescription
  * @param {Object} params.vehicle
+ * @param {string} [params.language]
+ * @param {string} [params.webhookRequestId]
  * @param {string} [params.retryReason]
  * @returns {AutoLinksJobPayload}
  * @throws {Error} If validation fails
  */
 export function createJobPayload(params) {
   const payload = {
+    requestId: params.requestId,
     userId: params.userId,
     userPhone: params.userPhone,
-    conversationId: params.conversationId,
     plate: params.plate,
     partDescription: params.partDescription,
     vehicle: params.vehicle,
+    language: params.language || 'he',
     timestamp: Date.now(),
+    webhookRequestId: params.webhookRequestId || undefined,
     retryReason: params.retryReason || undefined,
   };
   
