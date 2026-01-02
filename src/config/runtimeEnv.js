@@ -300,10 +300,12 @@ const studioWebhookSecret = optionalEnvVar(
 );
 
 // ─── Phase 2: Panel Base URL (for panel-first auto-links) ───
+// CRITICAL: Never default to localhost - it will be sent to customers!
+// If not configured, panel URLs will be omitted from messages (which is safe).
 const panelBaseUrl = optionalEnvVar(
   'PANEL_BASE_URL_DEV',
   'PANEL_BASE_URL_PROD',
-  isDev ? 'http://localhost:4000' : null
+  null  // No default - must be explicitly configured
 );
 
 // ─── Optional: CORS ───

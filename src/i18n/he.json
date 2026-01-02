@@ -40,7 +40,9 @@
   "systemError": "מצטערים, נתקלנו בבעיה טכנית. 🔧\nאנא נסה שנית מאוחר יותר או פנה לתמיכה שלנו.",
   "enqueueFailedRetry": "❌ לא הצלחנו לעבד את הבקשה שלך.\n\nאנא שלח שוב את מספר הרישוי (7-8 ספרות) ונתחיל מחדש.",
   "humanWillSearch": "עדיין לא מצאנו את המוצר שלך, אבל עוזר אנושי יחפש אותו במיוחד עבורך. 🔍\nנחזור אליך בהקדם!",
+  "partRequestAck": "קיבלתי! 👍\nאנחנו מעבדים את הבקשה ונשלח לך תוצאות בקרוב.",
   "processingWithPanel": "קיבלנו את הבקשה! 🔄\nאנחנו מחפשים עבורך עכשיו.\n\nתוכל לעקוב אחר ההתקדמות כאן:\n{panelUrl}",
+  "_comment_processingWithPanel": "DEPRECATED for customer messages - contains panel URL. Use partRequestAck instead.",
   "debugTest": "🧪 זוהי הודעת בדיקה מה-API של הצ'אטבוט לסורק חלקים.\n\nאם קיבלת את ההודעה הזו, האינטגרציה עובדת כראוי!"
 }
 

@@ -32,7 +32,9 @@
   "systemError": "We're sorry, we encountered a technical issue. 🔧\nPlease try again later or contact our support.",
   "enqueueFailedRetry": "❌ We couldn't process your request.\n\nPlease send the license plate number (7-8 digits) again and we'll start over.",
   "humanWillSearch": "We haven't found your product yet, but a human assistant will search for it especially for you. 🔍\nWe'll get back to you soon!",
+  "partRequestAck": "Got it! 👍\nWe're processing your request and will send you results soon.",
   "processingWithPanel": "Request received! 🔄\nWe're searching for you now.\n\nYou can track progress here:\n{panelUrl}",
+  "_comment_processingWithPanel": "DEPRECATED for customer messages - contains panel URL. Use partRequestAck instead.",
   "debugTest": "🧪 This is a test message from the WhatsApp Chatbot Part Scanner API.\n\nIf you received this message, the integration is working correctly!"
 }
 

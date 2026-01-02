@@ -30,7 +30,6 @@ import { emitPreHandoffResult } from './socket.service.js';
 import config from '../config/runtimeEnv.js';
 import { enqueueAutoLinksSend } from '../infrastructure/queue/enqueueService.js';
 import { EnqueueError } from '../infrastructure/queue/EnqueueError.js';
-import { buildPanelUrl } from '../utils/panelUrl.js';
 
 /**
  * Normalize vehicle data for AutoLinksRequest
@@ -463,12 +462,11 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
       console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
       console.log(`[StudioConvo][rid:${rid}] ✅ RequestId: ${enqueueResult.requestId}`);
       
-      // Phase 2: Return panel URL to user
-      const panelUrl = buildPanelUrl(enqueueResult.requestId);
+      // Send simple acknowledgment (no panel/tracking URLs for customers)
       const processingMessage = getMessage(
         user.language || 'he',
-        'processingWithPanel',
-        { panelUrl }
+        'partRequestAck',
+        {}
       );
       
       // Reset user state
@@ -589,12 +587,11 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
       console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
       console.log(`[StudioConvo][rid:${rid}] ✅ RequestId: ${enqueueResult.requestId}`);
       
-      // Phase 2: Return panel URL to user
-      const panelUrl = buildPanelUrl(enqueueResult.requestId);
+      // Send simple acknowledgment (no panel/tracking URLs for customers)
       const processingMessage = getMessage(
         user.language || 'he',
-        'processingWithPanel',
-        { panelUrl }
+        'partRequestAck',
+        {}
       );
       
       // Reset user state

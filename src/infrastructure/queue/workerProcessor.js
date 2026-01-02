@@ -31,7 +31,6 @@ import User from '../../models/User.js';
 import Conversation from '../../models/Conversation.js';
 import ConversationMessage from '../../models/ConversationMessage.js';
 import { emitConversationNew, emitConversationUpdated } from '../../services/socket.service.js';
-import { buildPanelUrl } from '../../utils/panelUrl.js';
 
 /**
  * Build automation status line for agent dashboard
@@ -176,14 +175,13 @@ export async function processAutoLinksJob(job) {
       console.log(`[WORKER]    Structured result: status=failed, errorCode=${preHandoffResult.errorCode}`);
     }
     
-    // Step 7: Format message for user (Phase 3 Final: supports failed/no_links/success)
+    // Step 7: Format message for user (no panel/tracking URLs)
     console.log(`[WORKER] Step 7: Formatting message...`);
-    const panelUrl = buildPanelUrl(request.requestId);
     
     if (preHandoffResult.status === 'failed') {
-      // Phase 3 Final: n8n failed - send "agent will help" message
+      // n8n failed - send "agent will help" message
       const humanWillSearchMessage = getMessage(user.language || 'he', 'humanWillSearch', {});
-      messageText = `${humanWillSearchMessage}\n\n🔗 ${panelUrl}`;
+      messageText = humanWillSearchMessage;
       console.log(`[WORKER]    Using n8n failure message (agent will search)`);
       
     } else if (preHandoffResult.customerNotified) {
@@ -195,17 +193,30 @@ export async function processAutoLinksJob(job) {
       // n8n returned results with URLs - format them for WhatsApp
       const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
       const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
-      messageText = `${formattedResults}\n\n${ackMessage}\n\n🔗 ${panelUrl}`;
+      messageText = `${formattedResults}\n\n${ackMessage}`;
       console.log(`[WORKER]    Formatted ${preHandoffResult.results.length} results`);
       
     } else {
-      // Phase 3 Final: No links (0 results) - send "no links yet, agent will review" message
+      // No links (0 results) - send "no links yet, agent will review" message
       const humanWillSearchMessage = getMessage(user.language || 'he', 'humanWillSearch', {});
-      messageText = `${humanWillSearchMessage}\n\n🔗 ${panelUrl}`;
+      messageText = humanWillSearchMessage;
       console.log(`[WORKER]    Using no-links message (agent will search)`);
     }
     
     console.log(`[WORKER] ✅ Message formatted (${messageText.length} chars)`);
+    
+    // CRITICAL SAFETY VALIDATION: Never send panel/tracking URLs to customers
+    if (messageText.toLowerCase().includes('localhost') || 
+        messageText.includes('127.0.0.1') ||
+        messageText.includes('0.0.0.0') ||
+        messageText.match(/192\.168\.\d+\.\d+/) ||
+        messageText.match(/10\.\d+\.\d+\.\d+/) ||
+        messageText.match(/\/requests\/req-/)) {
+      console.error(`[WORKER] ❌ CRITICAL: Message contains unsafe/panel URL!`);
+      console.error(`[WORKER]    RequestId: ${request.requestId}`);
+      console.error(`[WORKER]    Message preview: ${messageText.substring(0, 200)}`);
+      throw new Error('SAFETY VIOLATION: Message contains localhost/private IP URL');
+    }
     
     // Step 8: Send message to user (Phase 3: NO conversationId yet)
     console.log(`[WORKER] Step 8: Sending message to user...`);
