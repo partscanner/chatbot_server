@@ -1,26 +1,5 @@
 #!/usr/bin/env node
-/**
- * Auto-Links Worker Entrypoint
- * 
- * Phase 2: Standalone worker process for consuming auto-links jobs
- * 
- * This worker:
- * - Connects to MongoDB
- * - Creates BullMQ Worker instance
- * - Registers job processor
- * - Logs health check on boot
- * - Supports graceful shutdown
- * 
- * Usage:
- *   APP_ENV=development node src/infrastructure/queue/worker.js
- *   npm run worker
- * 
- * Environment Variables:
- *   APP_ENV - development | production (required)
- *   REDIS_URL_DEV / REDIS_URL_PROD - Redis connection string (required)
- *   MONGODB_URI_DEV / MONGODB_URI_PROD - MongoDB connection string (required)
- *   AUTO_LINKS_ASYNC_ENABLED_DEV/PROD - Feature flag (must be true)
- */
+// Auto-Links Worker - Standalone worker process for async job processing
 
 import { Worker } from 'bullmq';
 import mongoose from 'mongoose';
@@ -29,9 +8,6 @@ import { QUEUE_NAME, JOB_TYPES } from './jobTypes.js';
 import { processAutoLinksJob } from './workerProcessor.js';
 import { getRedisClient, closeRedis } from '../redis/client.js';
 
-/**
- * Connect to MongoDB
- */
 async function connectMongoDB() {
   console.log('[WORKER] Connecting to MongoDB...');
   console.log(`[WORKER]    Environment: ${config.appEnv}`);
@@ -47,9 +23,6 @@ async function connectMongoDB() {
   }
 }
 
-/**
- * Create BullMQ Worker
- */
 function createWorker() {
   console.log('[WORKER] Creating BullMQ Worker...');
   console.log(`[WORKER]    Queue: ${QUEUE_NAME}`);
@@ -59,7 +32,6 @@ function createWorker() {
   const worker = new Worker(
     QUEUE_NAME,
     async (job) => {
-      // Process job
       return await processAutoLinksJob(job);
     },
     {
@@ -69,11 +41,10 @@ function createWorker() {
         maxRetriesPerRequest: config.redis.maxRetriesPerRequest,
         connectTimeout: config.redis.connectTimeout,
       },
-      concurrency: 1, // Process one job at a time for safety
+      concurrency: 1,
     }
   );
   
-  // Event handlers
   worker.on('ready', () => {
     console.log('[WORKER] ✅ Worker ready - listening for jobs...');
   });
@@ -104,29 +75,24 @@ function createWorker() {
   return worker;
 }
 
-/**
- * Graceful shutdown
- */
+// Waits for active jobs to finish before closing
 async function shutdown(worker) {
   console.log('');
   console.log('[WORKER] 🛑 Shutting down gracefully...');
   
   try {
-    // Close worker (waits for active jobs to finish)
     if (worker) {
       console.log('[WORKER] Closing worker...');
       await worker.close();
       console.log('[WORKER] ✅ Worker closed');
     }
     
-    // Close MongoDB
     if (mongoose.connection.readyState === 1) {
       console.log('[WORKER] Closing MongoDB connection...');
       await mongoose.connection.close();
       console.log('[WORKER] ✅ MongoDB closed');
     }
     
-    // Close Redis
     console.log('[WORKER] Closing Redis connections...');
     await closeRedis();
     
@@ -138,9 +104,6 @@ async function shutdown(worker) {
   }
 }
 
-/**
- * Main entry point
- */
 async function main() {
   console.log('╔══════════════════════════════════════════════════════════════════╗');
   console.log('║              AUTO-LINKS WORKER                                   ║');
@@ -151,7 +114,6 @@ async function main() {
   console.log(`Redis URL:          ${config.redis.url || '(not configured)'}`);
   console.log('');
   
-  // Pre-flight checks
   if (!config.autoLinks.asyncEnabled) {
     console.error('❌ FATAL: AUTO_LINKS_ASYNC is disabled');
     console.error(`   Set AUTO_LINKS_ASYNC_ENABLED_${config.isProd ? 'PROD' : 'DEV'}=true in .env`);
@@ -171,23 +133,18 @@ async function main() {
   }
   
   try {
-    // Connect to MongoDB
     await connectMongoDB();
     
-    // Verify Redis connectivity
     console.log('[WORKER] Testing Redis connectivity...');
     const redis = getRedisClient();
     const pong = await redis.ping();
     console.log(`[WORKER] ✅ Redis PING: ${pong}`);
     
-    // Create worker
     const worker = createWorker();
     
-    // Register shutdown handlers
     process.on('SIGTERM', () => shutdown(worker));
     process.on('SIGINT', () => shutdown(worker));
     
-    // Health check complete
     console.log('');
     console.log('╔══════════════════════════════════════════════════════════════════╗');
     console.log('║  ✅ WORKER READY                                                 ║');
@@ -217,10 +174,8 @@ async function main() {
   }
 }
 
-// Run if executed directly
 if (import.meta.url === `file://${process.argv[1]}`) {
   main();
 }
 
 export default { main };
-

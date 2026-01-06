@@ -1,26 +1,12 @@
-/**
- * Auth Controller
- * 
- * Handles agent authentication: login and profile retrieval.
- */
-
 import Agent from '../models/Agent.js';
 import { generateToken } from '../utils/jwt.js';
 
-/**
- * Agent login
- * POST /auth/login
- * 
- * Body: { email, password }
- * Response: { success: true, token, agent: { id, name, email, role } }
- */
 export async function login(req, res) {
   try {
     const { email, password } = req.body;
 
     console.log(`[AgentAuth] Login attempt for: ${email}`);
 
-    // Validate input
     if (!email || !password) {
       return res.status(400).json({
         success: false,
@@ -28,7 +14,7 @@ export async function login(req, res) {
       });
     }
 
-    // Find agent (explicitly select passwordHash for comparison)
+    // Explicitly select passwordHash (excluded by default)
     const agent = await Agent.findOne({ email: email.toLowerCase() })
       .select('+passwordHash');
 
@@ -40,7 +26,6 @@ export async function login(req, res) {
       });
     }
 
-    // Check if agent is active
     if (!agent.isActive) {
       console.log(`[AgentAuth] Inactive agent attempted login: ${email}`);
       return res.status(403).json({
@@ -49,7 +34,6 @@ export async function login(req, res) {
       });
     }
 
-    // Verify password
     const isPasswordValid = await agent.comparePassword(password);
     if (!isPasswordValid) {
       console.log(`[AgentAuth] Invalid password for: ${email}`);
@@ -59,7 +43,6 @@ export async function login(req, res) {
       });
     }
 
-    // Generate JWT token
     const token = generateToken({
       agentId: agent._id,
       email: agent.email,
@@ -68,7 +51,6 @@ export async function login(req, res) {
 
     console.log(`[AgentAuth] ✅ Login successful for: ${email}`);
 
-    // Return token and agent profile
     return res.status(200).json({
       success: true,
       token,
@@ -84,16 +66,8 @@ export async function login(req, res) {
   }
 }
 
-/**
- * Get current agent profile
- * GET /auth/me
- * 
- * Requires: Authorization header with valid JWT
- * Response: { success: true, agent: { id, name, email, role } }
- */
 export async function getMe(req, res) {
   try {
-    // Agent is already attached to req by requireAgentAuth middleware
     const agent = req.agent;
 
     console.log(`[AgentAuth] Profile requested by: ${agent.email}`);
@@ -116,4 +90,3 @@ export default {
   login,
   getMe
 };
-
