@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Auto-Links Worker - Standalone worker process for async job processing
-
 import { Worker } from 'bullmq';
 import mongoose from 'mongoose';
 import config from '../../config/runtimeEnv.js';
@@ -75,7 +73,6 @@ function createWorker() {
   return worker;
 }
 
-// Waits for active jobs to finish before closing
 async function shutdown(worker) {
   console.log('');
   console.log('[WORKER] 🛑 Shutting down gracefully...');

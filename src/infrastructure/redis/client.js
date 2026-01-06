@@ -1,45 +1,10 @@
-/**
- * Redis Client Infrastructure
- * 
- * Phase 0: Lightweight Redis client wrapper with connection pooling and health checks
- * 
- * Features:
- * - Connection pooling via ioredis
- * - Health check / connectivity validation
- * - Pub/Sub support for domain events
- * - Graceful shutdown
- * - Automatic reconnection with exponential backoff
- * 
- * Usage:
- *   import { getRedisClient, closeRedis, healthCheckRedis } from './infrastructure/redis/client.js';
- *   
- *   const redis = getRedisClient();
- *   await redis.set('key', 'value');
- *   const value = await redis.get('key');
- */
-
 import Redis from 'ioredis';
 import config from '../../config/runtimeEnv.js';
 
-/**
- * @type {Redis | null}
- */
 let redisClient = null;
-
-/**
- * @type {Redis | null}
- */
 let redisSubscriber = null;
-
-/**
- * @type {Redis | null}
- */
 let redisPublisher = null;
 
-/**
- * Create Redis client instance with connection pooling and retry logic
- * @returns {Redis}
- */
 function createRedisClient() {
   if (!config.redis.url) {
     throw new Error('Redis URL is not configured. Check your environment variables.');
@@ -49,15 +14,13 @@ function createRedisClient() {
     maxRetriesPerRequest: config.redis.maxRetriesPerRequest,
     connectTimeout: config.redis.connectTimeout,
     retryStrategy(times) {
-      // Exponential backoff: 50ms, 100ms, 200ms, 400ms, ..., max 3000ms
       const delay = Math.min(times * 50, 3000);
       return delay;
     },
     enableReadyCheck: true,
-    lazyConnect: false, // Connect immediately
+    lazyConnect: false,
   });
 
-  // Event handlers for monitoring
   client.on('connect', () => {
     console.log('[REDIS] ✅ Connected to Redis');
   });
@@ -81,11 +44,6 @@ function createRedisClient() {
   return client;
 }
 
-/**
- * Get the shared Redis client instance (for general operations)
- * Creates the client on first call (lazy singleton)
- * @returns {Redis}
- */
 export function getRedisClient() {
   if (!config.autoLinks.asyncEnabled) {
     throw new Error('Redis client requested but AUTO_LINKS_ASYNC is disabled');
@@ -98,11 +56,6 @@ export function getRedisClient() {
   return redisClient;
 }
 
-/**
- * Get a dedicated Redis client for Pub/Sub subscriber
- * (ioredis requires separate connections for pub/sub)
- * @returns {Redis}
- */
 export function getRedisSubscriber() {
   if (!config.autoLinks.asyncEnabled) {
     throw new Error('Redis subscriber requested but AUTO_LINKS_ASYNC is disabled');
@@ -115,10 +68,6 @@ export function getRedisSubscriber() {
   return redisSubscriber;
 }
 
-/**
- * Get a dedicated Redis client for Pub/Sub publisher
- * @returns {Redis}
- */
 export function getRedisPublisher() {
   if (!config.autoLinks.asyncEnabled) {
     throw new Error('Redis publisher requested but AUTO_LINKS_ASYNC is disabled');
@@ -131,10 +80,6 @@ export function getRedisPublisher() {
   return redisPublisher;
 }
 
-/**
- * Health check: verify Redis connectivity
- * @returns {Promise<{ connected: boolean, latencyMs?: number, error?: string }>}
- */
 export async function healthCheckRedis() {
   if (!config.autoLinks.asyncEnabled) {
     return {
@@ -168,10 +113,6 @@ export async function healthCheckRedis() {
   }
 }
 
-/**
- * Test Pub/Sub functionality
- * @returns {Promise<{ success: boolean, roundTripMs?: number, error?: string }>}
- */
 export async function testRedisPubSub() {
   if (!config.autoLinks.asyncEnabled) {
     return {
@@ -219,17 +160,12 @@ export async function testRedisPubSub() {
       }
     });
 
-    // Give subscriber time to be ready, then publish
     setTimeout(() => {
       publisher.publish(testChannel, testMessage);
     }, 100);
   });
 }
 
-/**
- * Gracefully close all Redis connections
- * @returns {Promise<void>}
- */
 export async function closeRedis() {
   const promises = [];
 
@@ -255,10 +191,6 @@ export async function closeRedis() {
   console.log('[REDIS] ✅ All Redis connections closed');
 }
 
-/**
- * Get Redis client status summary
- * @returns {object}
- */
 export function getRedisStatus() {
   return {
     asyncEnabled: config.autoLinks.asyncEnabled,

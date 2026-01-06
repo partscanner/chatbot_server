@@ -1,36 +1,11 @@
-/**
- * Domain Event Subscriber
- * 
- * Phase 3: Subscribes to Redis Pub/Sub domain events and emits Socket.IO updates
- * 
- * The web server uses this to listen for events published by workers and propagate
- * them to the agent dashboard via Socket.IO.
- * 
- * Usage:
- *   import { startDomainEventSubscriber } from './subscriber.js';
- *   
- *   // In server.js, after io is created:
- *   await startDomainEventSubscriber({ io });
- */
-
 import Redis from 'ioredis';
 import config from '../../config/runtimeEnv.js';
 import { DOMAIN_EVENTS_CHANNEL, CONVERSATION_UPDATED, validateEventPayload } from './eventTypes.js';
 
-// Subscriber Redis client (separate from main client, required for Pub/Sub)
 let subscriberClient = null;
 let isSubscribed = false;
 let ioInstance = null;
 
-/**
- * Start domain event subscriber
- * 
- * Subscribes to Redis Pub/Sub channel and handles incoming events.
- * 
- * @param {Object} params
- * @param {Object} params.io - Socket.IO server instance
- * @returns {Promise<{ success: boolean, error?: string }>}
- */
 export async function startDomainEventSubscriber({ io }) {
   console.log('');
   console.log('═══════════════════════════════════════════════════════════════');
@@ -51,12 +26,9 @@ export async function startDomainEventSubscriber({ io }) {
     return { success: false, error: 'Socket.IO instance required' };
   }
   
-  // Store io instance for event handlers
   ioInstance = io;
   
   try {
-    // Create dedicated Redis client for Pub/Sub
-    // (ioredis requires separate client for subscriber)
     const redisUrl = new URL(config.redis.url);
     
     subscriberClient = new Redis({
@@ -71,7 +43,6 @@ export async function startDomainEventSubscriber({ io }) {
       }
     });
     
-    // Handle connection events
     subscriberClient.on('connect', () => {
       console.log('[SUBSCRIBER] ✅ Connected to Redis');
     });
@@ -93,7 +64,6 @@ export async function startDomainEventSubscriber({ io }) {
       console.log('[SUBSCRIBER] 🔄 Reconnecting to Redis...');
     });
     
-    // Subscribe to domain events channel
     await subscriberClient.subscribe(DOMAIN_EVENTS_CHANNEL);
     isSubscribed = true;
     
@@ -104,7 +74,6 @@ export async function startDomainEventSubscriber({ io }) {
     console.log('═══════════════════════════════════════════════════════════════');
     console.log('');
     
-    // Handle incoming messages
     subscriberClient.on('message', async (channel, message) => {
       await handleMessage(channel, message);
     });
@@ -122,33 +91,24 @@ export async function startDomainEventSubscriber({ io }) {
   }
 }
 
-/**
- * Handle incoming message from Redis Pub/Sub
- * 
- * @param {string} channel - Redis channel name
- * @param {string} message - JSON-encoded event payload
- */
 async function handleMessage(channel, message) {
   console.log('[SUBSCRIBER] 📨 Message received');
   console.log(`[SUBSCRIBER]    Channel: ${channel}`);
   console.log(`[SUBSCRIBER]    Size: ${message.length} bytes`);
   
   try {
-    // Parse event payload
     const event = JSON.parse(message);
     
     console.log(`[SUBSCRIBER]    Event type: ${event.eventType}`);
     console.log(`[SUBSCRIBER]    ConversationId: ${event.conversationId}`);
     console.log(`[SUBSCRIBER]    JobId: ${event.jobId || 'N/A'}`);
     
-    // Validate payload
     const validation = validateEventPayload(event);
     if (!validation.valid) {
       console.error('[SUBSCRIBER] ❌ Invalid event payload:', validation.errors);
       return;
     }
     
-    // Route to appropriate handler
     switch (event.eventType) {
       case CONVERSATION_UPDATED:
         await handleConversationUpdated(event);
@@ -165,13 +125,6 @@ async function handleMessage(channel, message) {
   }
 }
 
-/**
- * Handle CONVERSATION_UPDATED event
- * 
- * Emits Socket.IO event to agent dashboard
- * 
- * @param {Object} event - Domain event payload
- */
 async function handleConversationUpdated(event) {
   console.log('[SUBSCRIBER] 🔄 Handling CONVERSATION_UPDATED');
   console.log(`[SUBSCRIBER]    ConversationId: ${event.conversationId}`);
@@ -179,16 +132,12 @@ async function handleConversationUpdated(event) {
   console.log(`[SUBSCRIBER]    Results count: ${event.data.resultsCount}`);
   
   try {
-    // Emit Socket.IO event to agent dashboard
-    // Use the same pattern as existing socket emissions in the repo
     const socketEventName = 'preHandoffResult';
     const socketPayload = {
       conversationId: event.conversationId,
       ...event.data.preHandoff
     };
     
-    // Emit to all connected clients in the agent namespace
-    // (matching existing socket.service.js pattern)
     ioInstance.emit(socketEventName, socketPayload);
     
     console.log('[SUBSCRIBER] ✅ Socket.IO event emitted');
@@ -201,13 +150,6 @@ async function handleConversationUpdated(event) {
   }
 }
 
-/**
- * Stop domain event subscriber
- * 
- * Gracefully unsubscribes and closes Redis connection
- * 
- * @returns {Promise<{ success: boolean }>}
- */
 export async function stopDomainEventSubscriber() {
   console.log('[SUBSCRIBER] 🛑 Stopping domain event subscriber...');
   
@@ -234,11 +176,6 @@ export async function stopDomainEventSubscriber() {
   }
 }
 
-/**
- * Get subscriber status (for debugging/health checks)
- * 
- * @returns {Object} Status object
- */
 export function getSubscriberStatus() {
   return {
     isSubscribed,

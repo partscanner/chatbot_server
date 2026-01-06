@@ -1,33 +1,3 @@
-/**
- * Auto-Links Enqueue Service
- * 
- * Phase 1: Single source of truth for request creation + idempotency
- * 
- * This service provides a clean interface for application code to enqueue
- * auto-links jobs without directly interacting with BullMQ.
- * 
- * Key responsibilities:
- * - Create AutoLinksRequest records in MongoDB
- * - Enforce idempotency (reuse existing requests when appropriate)
- * - Enqueue BullMQ jobs with deterministic IDs
- * - Handle errors and update request status accordingly
- * 
- * Usage:
- *   import { enqueueAutoLinksSend } from './infrastructure/queue/enqueueService.js';
- *   
- *   const result = await enqueueAutoLinksSend({
- *     userId: user._id.toString(),
- *     userPhone: user.phone,
- *     plate: '12345678',
- *     partDescription: 'bumper',
- *     vehicle: { manufacturer: 'Toyota', year: '2020' },
- *     language: 'he',
- *     webhookRequestId: 'req-abc123'
- *   });
- *   
- *   // result: { requestId, jobId, enqueued: true/false, existing: true/false }
- */
-
 import config from '../../config/runtimeEnv.js';
 import { getAutoLinksQueue, isQueueAvailable } from './autoLinksQueue.js';
 import {
@@ -41,53 +11,15 @@ import AutoLinksRequest from '../../models/AutoLinksRequest.js';
 import { shortId, generatePanelRequestId } from '../../utils/requestId.js';
 import { EnqueueError, ENQUEUE_ERROR_CODES } from './EnqueueError.js';
 
-/**
- * Enqueue auto-links send job
- * 
- * Phase 1 Final: Bounded retry with comprehensive job state handling
- * 
- * Behavior:
- * 1. Compute idempotencyKey from (userId + normalized partDescription)
- * 2. Check Mongo for existing ACTIVE (non-terminal) AutoLinksRequest
- * 3. If found: return existing requestId + jobId (no new job created)
- * 4. If not found: create new AutoLinksRequest with secure random requestId
- * 5. Attempt to enqueue BullMQ job with payload containing requestId
- * 6. If duplicate jobId:
- *    - Check BullMQ job state (completed/failed/active/delayed/waiting/waiting-children/unknown)
- *    - Stale (completed/failed): remove job + bounded retry (max 1 retry)
- *    - Active: find and return corresponding active AutoLinksRequest
- *    - Unknown: fail-safe (do not remove blindly)
- * 7. Return { requestId, jobId, enqueued: true/false, existing: true/false }
- * 
- * Invariants:
- * - At most ONE AutoLinksRequest created per enqueue attempt
- * - Orphan requests always cleaned up in duplicate scenarios
- * - No unbounded recursion (max 1 retry after stale job removal)
- * - Terminal → new request allowed immediately
- * 
- * @param {Object} params
- * @param {string} params.userId - User MongoDB ObjectId (hex string)
- * @param {string} params.userPhone - User's phone number
- * @param {string} params.plate - Vehicle license plate
- * @param {string} params.partDescription - Part description text
- * @param {Object} params.vehicle - Vehicle information
- * @param {string} [params.language] - User language ('he' or 'en')
- * @param {string} [params.webhookRequestId] - Original webhook request ID (optional)
- * @param {boolean} [params._isRetry] - Internal flag to prevent unbounded recursion
- * @returns {Promise<{ requestId: string, jobId: string, enqueued: boolean, existing: boolean }>}
- * @throws {EnqueueError} Structured error with requestId when available
- */
 export async function enqueueAutoLinksSend(params) {
   const startTime = Date.now();
   const rid = params.webhookRequestId ? shortId(params.webhookRequestId) : shortId();
 
   console.log(`[ENQUEUE][rid:${rid}] 📋 Starting enqueue for user ${params.userId.slice(-8)}`);
 
-  // Compute idempotencyKey early (needed for all paths)
   const idempotencyKey = generateIdempotencyKey(params.userId, params.partDescription);
-  const jobId = generateJobId(params.userId, params.partDescription); // Same as idempotencyKey
+  const jobId = generateJobId(params.userId, params.partDescription);
 
-  // Phase 1c: Queue MUST be available (async-only, no sync fallback)
   if (!isQueueAvailable()) {
     console.error(`[ENQUEUE][rid:${rid}] ❌ Queue unavailable - cannot enqueue`);
     
@@ -120,10 +52,8 @@ export async function enqueueAutoLinksSend(params) {
       console.log(`[ENQUEUE][rid:${rid}] 📝 Error request created: ${requestId}`);
     } catch (err) {
       console.error(`[ENQUEUE][rid:${rid}] Failed to create error request record:`, err.message);
-      // Continue to throw even if record creation fails
     }
     
-    // Phase 1c: Structured error with requestId for panel tracking
     throw new EnqueueError(
       ENQUEUE_ERROR_CODES.QUEUE_UNAVAILABLE,
       'BullMQ queue is not available',
@@ -133,14 +63,12 @@ export async function enqueueAutoLinksSend(params) {
   
   console.log(`[ENQUEUE][rid:${rid}] 🔑 IdempotencyKey: ${idempotencyKey}`);
 
-  // Step 1: Check for existing ACTIVE request (fail-safe: throw if Mongo unavailable)
   let existingRequest;
   try {
     existingRequest = await AutoLinksRequest.findActiveByIdempotencyKey(idempotencyKey);
   } catch (err) {
     console.error(`[ENQUEUE][rid:${rid}] ❌ Mongo lookup failed:`, err.message);
     
-    // Phase 1c: Fail-safe without requestId (Mongo unavailable before create)
     throw new EnqueueError(
       ENQUEUE_ERROR_CODES.MONGO_UNAVAILABLE,
       `Cannot check idempotency - ${err.message}`,
@@ -163,8 +91,7 @@ export async function enqueueAutoLinksSend(params) {
     };
   }
 
-  // Step 2: No existing active request - create new one
-  const requestId = generatePanelRequestId(); // Secure, random, URL-safe
+  const requestId = generatePanelRequestId();
   
   console.log(`[ENQUEUE][rid:${rid}] ✨ Creating new request`);
   console.log(`[ENQUEUE][rid:${rid}]    RequestId: ${requestId}`);
@@ -197,7 +124,6 @@ export async function enqueueAutoLinksSend(params) {
   } catch (err) {
     console.error(`[ENQUEUE][rid:${rid}] ❌ Failed to create AutoLinksRequest:`, err.message);
     
-    // Phase 1c: No requestId available (creation failed)
     throw new EnqueueError(
       ENQUEUE_ERROR_CODES.MONGO_UNAVAILABLE,
       `Failed to create request record: ${err.message}`,
@@ -205,7 +131,6 @@ export async function enqueueAutoLinksSend(params) {
     );
   }
 
-  // Step 3: Validate and create job payload
   let payload;
   try {
     payload = createJobPayload({
@@ -221,11 +146,9 @@ export async function enqueueAutoLinksSend(params) {
   } catch (err) {
     console.error(`[ENQUEUE][rid:${rid}] ❌ Invalid job payload:`, err.message);
     
-    // Update request with validation error
     request.setError(ENQUEUE_ERROR_CODES.VALIDATION_ERROR, err.message);
     await request.save();
     
-    // Phase 1c: Throw with requestId for panel tracking
     throw new EnqueueError(
       ENQUEUE_ERROR_CODES.VALIDATION_ERROR,
       `Payload validation failed: ${err.message}`,
@@ -233,7 +156,6 @@ export async function enqueueAutoLinksSend(params) {
     );
   }
 
-  // Step 4: Enqueue BullMQ job (Phase 1c: corrected duplicate handling)
   try {
     const queue = getAutoLinksQueue();
 
@@ -241,7 +163,7 @@ export async function enqueueAutoLinksSend(params) {
       JOB_TYPES.AUTO_LINKS_SEND,
       payload,
       {
-        jobId, // Deterministic ID for queue-level idempotency
+        jobId,
         attempts: JOB_OPTIONS.attempts,
         backoff: JOB_OPTIONS.backoff,
         removeOnComplete: JOB_OPTIONS.removeOnComplete,
@@ -264,11 +186,9 @@ export async function enqueueAutoLinksSend(params) {
   } catch (err) {
     console.error(`[ENQUEUE][rid:${rid}] ⚠️  Failed to enqueue job:`, err.message);
     
-    // Phase 1 Final: Check if this is a duplicate job ID error
     if (err.message && (err.message.includes('duplicate') || err.message.includes('already exists'))) {
       console.log(`[ENQUEUE][rid:${rid}] 🔄 Duplicate job ID detected`);
       
-      // PHASE 1 FINAL: Job-state-aware duplicate handling with bounded retry
       const handleResult = await handleDuplicateJobId({
         rid,
         request,
@@ -282,13 +202,11 @@ export async function enqueueAutoLinksSend(params) {
       return handleResult;
     }
     
-    // Generic enqueue error (not duplicate)
     console.error(`[ENQUEUE][rid:${rid}] ❌ Generic enqueue failure`);
     
     request.setError(ENQUEUE_ERROR_CODES.ENQUEUE_ERROR, err.message);
     await request.save();
     
-    // Phase 1c: Throw with requestId
     throw new EnqueueError(
       ENQUEUE_ERROR_CODES.ENQUEUE_ERROR,
       `Failed to enqueue job: ${err.message}`,
@@ -297,21 +215,7 @@ export async function enqueueAutoLinksSend(params) {
   }
 }
 
-/**
- * Handle duplicate jobId scenario with job-state awareness and bounded retry
- * 
- * Phase 1 Final: Comprehensive state handling
- * - Active states (waiting, active, delayed, waiting-children): Find and return active request
- * - Stale states (completed, failed): Remove job, bounded retry (max 1)
- * - Unknown state: Fail-safe (do not remove blindly)
- * 
- * Invariants:
- * - Always cleans up orphan request before returning/retrying
- * - Never creates more than one request per enqueue attempt
- * - Maximum 1 retry after stale job removal
- * 
- * @private
- */
+// Bounded retry (max 1) after stale job removal
 async function handleDuplicateJobId({
   rid,
   request,
@@ -328,7 +232,6 @@ async function handleDuplicateJobId({
     const existingJob = await queue.getJob(jobId);
     
     if (!existingJob) {
-      // Job doesn't exist in BullMQ (race condition - job removed between duplicate check)
       console.log(`[ENQUEUE][rid:${rid}] 👻 Duplicate error but job not found`);
       
       // Check if active request exists
@@ -337,7 +240,6 @@ async function handleDuplicateJobId({
       if (activeReq) {
         console.log(`[ENQUEUE][rid:${rid}] ♻️  Active request found - reusing`);
         
-        // Clean up orphan request
         await AutoLinksRequest.deleteOne({ _id: request._id });
         console.log(`[ENQUEUE][rid:${rid}] 🧹 Cleaned up orphan request`);
         
@@ -349,9 +251,7 @@ async function handleDuplicateJobId({
         };
       }
       
-      // No job, no active request
       if (isRetry) {
-        // Already retried once - escalate
         console.error(`[ENQUEUE][rid:${rid}] ❌ Duplicate on retry, but no job/request found`);
         
         request.setError(
@@ -367,18 +267,15 @@ async function handleDuplicateJobId({
         );
       }
       
-      // First attempt - delete orphan and retry
       console.log(`[ENQUEUE][rid:${rid}] 🔁 Bounded retry (race condition)`);
       await AutoLinksRequest.deleteOne({ _id: request._id });
       
       return await enqueueAutoLinksSend({ ...params, _isRetry: true });
     }
     
-    // Job exists - check its state
     const jobState = await existingJob.getState();
     console.log(`[ENQUEUE][rid:${rid}]    Existing job state: "${jobState}"`);
     
-    // Classify job state
     const ACTIVE_STATES = ['waiting', 'active', 'delayed', 'waiting-children'];
     const STALE_STATES = ['completed', 'failed'];
     
@@ -386,7 +283,6 @@ async function handleDuplicateJobId({
     const isJobStale = STALE_STATES.includes(jobState);
     
     if (isJobActive) {
-      // Active job - must have corresponding active request
       console.log(`[ENQUEUE][rid:${rid}]    Job is ACTIVE - finding request`);
       
       const activeReq = await AutoLinksRequest.findActiveByIdempotencyKey(idempotencyKey);
@@ -396,7 +292,6 @@ async function handleDuplicateJobId({
         console.log(`[ENQUEUE][rid:${rid}]    RequestId: ${activeReq.requestId}`);
         console.log(`[ENQUEUE][rid:${rid}]    Status: ${activeReq.status}`);
         
-        // Clean up orphan request
         await AutoLinksRequest.deleteOne({ _id: request._id });
         console.log(`[ENQUEUE][rid:${rid}] 🧹 Cleaned up orphan request`);
         
@@ -407,18 +302,15 @@ async function handleDuplicateJobId({
           existing: true,
         };
       } else {
-        // TRUE INCONSISTENCY: Active job but no active request
         console.error(`[ENQUEUE][rid:${rid}] ❌ TRUE INCONSISTENCY`);
         console.error(`[ENQUEUE][rid:${rid}]    Active job (${jobState}) but no active request in MongoDB`);
         
-        // Check for terminal request (logging only)
         const terminalReq = await AutoLinksRequest.findByIdempotencyKey(idempotencyKey);
         if (terminalReq) {
           console.error(`[ENQUEUE][rid:${rid}]    Terminal request found: status="${terminalReq.status}"`);
           console.error(`[ENQUEUE][rid:${rid}]    Worker may have failed to update job state`);
         }
         
-        // Update orphan with error
         request.setError(
           ENQUEUE_ERROR_CODES.DUPLICATE_INCONSISTENCY,
           `Active BullMQ job (${jobState}) but no active AutoLinksRequest`
@@ -432,21 +324,16 @@ async function handleDuplicateJobId({
         );
       }
     } else if (isJobStale) {
-      // Stale job (completed/failed) - expected after terminal state
       console.log(`[ENQUEUE][rid:${rid}]    Job is STALE (${jobState}) - removing`);
       
-      // Remove the stale job
       try {
         await existingJob.remove();
         console.log(`[ENQUEUE][rid:${rid}] 🧹 Removed stale job`);
       } catch (removeErr) {
         console.warn(`[ENQUEUE][rid:${rid}] ⚠️  Could not remove stale job:`, removeErr.message);
-        // Continue - job will expire via removeOnFail/removeOnComplete policy
       }
       
-      // Bounded retry (max 1)
       if (isRetry) {
-        // Already retried - escalate
         console.error(`[ENQUEUE][rid:${rid}] ❌ Stale job still blocking after retry`);
         
         request.setError(
@@ -462,17 +349,14 @@ async function handleDuplicateJobId({
         );
       }
       
-      // First attempt - delete orphan and retry
       console.log(`[ENQUEUE][rid:${rid}] 🔁 Bounded retry after stale job removal`);
       await AutoLinksRequest.deleteOne({ _id: request._id });
       
       return await enqueueAutoLinksSend({ ...params, _isRetry: true });
     } else {
-      // Unknown/unexpected state - fail-safe (do not remove blindly)
       console.error(`[ENQUEUE][rid:${rid}] ❌ Unknown job state: "${jobState}"`);
       console.error(`[ENQUEUE][rid:${rid}]    Refusing to remove job with unknown state (fail-safe)`);
       
-      // Check if active request exists (might be valid scenario)
       const activeReq = await AutoLinksRequest.findActiveByIdempotencyKey(idempotencyKey);
       
       if (activeReq) {
@@ -488,7 +372,6 @@ async function handleDuplicateJobId({
         };
       }
       
-      // No active request + unknown job state = fail
       request.setError(
         ENQUEUE_ERROR_CODES.ENQUEUE_ERROR,
         `Job in unknown state "${jobState}" blocking jobId`
@@ -504,12 +387,10 @@ async function handleDuplicateJobId({
   } catch (lookupErr) {
     console.error(`[ENQUEUE][rid:${rid}] ❌ Failed during duplicate handling:`, lookupErr.message);
     
-    // If already an EnqueueError, re-throw
     if (lookupErr instanceof EnqueueError) {
       throw lookupErr;
     }
     
-    // Generic lookup failure
     request.setError(ENQUEUE_ERROR_CODES.ENQUEUE_ERROR, `Duplicate resolution failed: ${lookupErr.message}`);
     await request.save();
     
@@ -521,14 +402,6 @@ async function handleDuplicateJobId({
   }
 }
 
-/**
- * @deprecated Use AutoLinksRequest.findActiveByIdempotencyKey() directly
- * Check if a job with the given ID exists in the queue
- * 
- * @param {string} userId - User MongoDB ObjectId
- * @param {string} partDescription - Part description text
- * @returns {Promise<{ exists: boolean, status?: string }>}
- */
 export async function checkJobExists(userId, partDescription) {
   if (!isQueueAvailable()) {
     return { exists: false };
@@ -555,14 +428,6 @@ export async function checkJobExists(userId, partDescription) {
   }
 }
 
-/**
- * @deprecated Use AutoLinksRequest.findByRequestId() for request status
- * Get job status by user ID and part description
- * 
- * @param {string} userId - User MongoDB ObjectId
- * @param {string} partDescription - Part description text
- * @returns {Promise<{ found: boolean, status?: string, progress?: any, failedReason?: string }>}
- */
 export async function getJobStatus(userId, partDescription) {
   if (!isQueueAvailable()) {
     return { found: false };
@@ -593,14 +458,6 @@ export async function getJobStatus(userId, partDescription) {
   }
 }
 
-/**
- * @deprecated Use AutoLinksRequest for request management
- * Remove a job from the queue (cancel it)
- * 
- * @param {string} userId - User MongoDB ObjectId
- * @param {string} partDescription - Part description text
- * @returns {Promise<{ removed: boolean }>}
- */
 export async function removeJob(userId, partDescription) {
   if (!isQueueAvailable()) {
     return { removed: false };

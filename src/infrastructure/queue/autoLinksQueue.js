@@ -1,35 +1,9 @@
-/**
- * Auto-Links Queue Module
- * 
- * Phase 1: BullMQ queue setup for async auto-links delivery
- * 
- * Features:
- * - Lazy singleton Queue instance
- * - Uses Redis connection from config
- * - Only available when AUTO_LINKS_ASYNC_ENABLED is true
- * - Fail-fast error handling
- * - Graceful shutdown support
- * 
- * Usage:
- *   import { getAutoLinksQueue, closeQueue } from './infrastructure/queue/autoLinksQueue.js';
- *   
- *   const queue = getAutoLinksQueue();
- *   await queue.add('auto-links-send', payload);
- */
-
 import { Queue } from 'bullmq';
 import config from '../../config/runtimeEnv.js';
 import { QUEUE_NAME } from './jobTypes.js';
 
-/**
- * @type {Queue | null}
- */
 let queueInstance = null;
 
-/**
- * Create BullMQ Queue instance
- * @returns {Queue}
- */
 function createQueue() {
   if (!config.autoLinks.asyncEnabled) {
     throw new Error(
@@ -56,14 +30,11 @@ function createQueue() {
       connectTimeout: config.redis.connectTimeout,
     },
     defaultJobOptions: {
-      // Jobs are removed via jobTypes.js JOB_OPTIONS
-      // This is just the queue-level default
       removeOnComplete: false,
       removeOnFail: false,
     },
   });
 
-  // Event handlers for monitoring
   queue.on('error', (err) => {
     console.error('[QUEUE] ❌ Queue error:', err.message);
   });
@@ -89,11 +60,6 @@ function createQueue() {
   return queue;
 }
 
-/**
- * Get the shared auto-links Queue instance (lazy singleton)
- * @returns {Queue}
- * @throws {Error} If async auto-links is disabled or Redis is not configured
- */
 export function getAutoLinksQueue() {
   if (!queueInstance) {
     queueInstance = createQueue();
@@ -102,18 +68,10 @@ export function getAutoLinksQueue() {
   return queueInstance;
 }
 
-/**
- * Check if the queue is available (async enabled + Redis configured)
- * @returns {boolean}
- */
 export function isQueueAvailable() {
   return config.autoLinks.asyncEnabled && !!config.redis.url;
 }
 
-/**
- * Get queue status
- * @returns {Promise<Object>} Queue status object
- */
 export async function getQueueStatus() {
   if (!isQueueAvailable()) {
     return {
@@ -147,10 +105,6 @@ export async function getQueueStatus() {
   }
 }
 
-/**
- * Gracefully close the queue
- * @returns {Promise<void>}
- */
 export async function closeQueue() {
   if (queueInstance) {
     console.log('[QUEUE] Closing auto-links queue...');
@@ -160,10 +114,6 @@ export async function closeQueue() {
   }
 }
 
-/**
- * Pause the queue (stop processing jobs)
- * @returns {Promise<void>}
- */
 export async function pauseQueue() {
   if (queueInstance) {
     await queueInstance.pause();
@@ -171,10 +121,6 @@ export async function pauseQueue() {
   }
 }
 
-/**
- * Resume the queue (start processing jobs)
- * @returns {Promise<void>}
- */
 export async function resumeQueue() {
   if (queueInstance) {
     await queueInstance.resume();
@@ -182,11 +128,6 @@ export async function resumeQueue() {
   }
 }
 
-/**
- * Drain the queue (remove all jobs)
- * WARNING: This removes all jobs without processing them
- * @returns {Promise<void>}
- */
 export async function drainQueue() {
   if (queueInstance) {
     await queueInstance.drain();
