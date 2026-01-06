@@ -1,5 +1,4 @@
-// Twilio Studio webhook endpoints
-// Uses express.text() instead of express.json() for malformed JSON handling
+// Twilio sends malformed JSON (raw newlines) - parse as text, not JSON
 
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -8,7 +7,6 @@ import { studioAuth } from '../middleware/studioAuth.js';
 
 const router = express.Router();
 
-// Twilio sends malformed JSON (raw newlines) - parse manually in controller
 const studioTextParser = express.text({ type: '*/*', limit: '1mb' });
 
 const studioLimiter = rateLimit({
