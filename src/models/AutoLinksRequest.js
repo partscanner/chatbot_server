@@ -1,25 +1,9 @@
+// Async auto-links job state (requestId for panel URL, idempotencyKey for deduplication)
+// Active requests (queued/processing) are reusable; terminal states (links_found/no_links/error) are not
 import mongoose from 'mongoose';
 
-/**
- * AutoLinksRequest Model
- * 
- * Persistent request record for async auto-links processing.
- * Created at enqueue time, updated by worker with final status.
- * Provides stable state for panel UI before worker completes.
- * 
- * Status Flow:
- *   queued → processing → links_found | no_links | error
- * 
- * Panel URL: /panel/requests/:requestId
- * 
- * Idempotency Strategy:
- *   - requestId: random, unguessable, used in panel URL
- *   - idempotencyKey: deterministic (userId + normalized partDescription)
- *   - jobId: BullMQ job ID (same as idempotencyKey for queue deduplication)
- */
 
 const autoLinksRequestSchema = new mongoose.Schema({
-  // Public request identifier (random, unguessable)
   requestId: {
     type: String,
     required: true,
@@ -27,21 +11,18 @@ const autoLinksRequestSchema = new mongoose.Schema({
     index: true
   },
   
-  // Idempotency key (deterministic: userId + normalized partDescription)
   idempotencyKey: {
     type: String,
     required: true,
     index: true
   },
   
-  // BullMQ job ID (same as idempotencyKey for correlation)
   jobId: {
     type: String,
     required: true,
     index: true
   },
   
-  // User context
   userId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -54,7 +35,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     required: true
   },
   
-  // Vehicle context
   plate: {
     type: String,
     required: true
@@ -68,7 +48,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     kinui_mishari: { type: String }
   },
   
-  // Request details
   partDescription: {
     type: String,
     required: true
@@ -80,7 +59,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     default: 'he'
   },
   
-  // Status tracking
   status: {
     type: String,
     enum: ['queued', 'processing', 'links_found', 'no_links', 'error'],
@@ -89,7 +67,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     index: true
   },
   
-  // Results (populated by worker on success)
   results: {
     type: [{
       url: String,
@@ -100,7 +77,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     default: []
   },
   
-  // Error tracking (populated by worker on error)
   errorCode: {
     type: String,
     default: null
@@ -111,7 +87,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     default: null
   },
   
-  // Timing metadata
   enqueuedAt: {
     type: Date,
     default: Date.now,
@@ -128,7 +103,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     default: null
   },
   
-  // Processing metadata
   n8nDurationMs: {
     type: Number,
     default: null
@@ -144,7 +118,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     default: 0
   },
   
-  // Related records (populated by worker)
   conversationId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Conversation',
@@ -156,7 +129,6 @@ const autoLinksRequestSchema = new mongoose.Schema({
     default: null
   },
   
-  // Correlation
   webhookRequestId: {
     type: String,
     default: null
@@ -165,13 +137,11 @@ const autoLinksRequestSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Indexes for efficient queries
 autoLinksRequestSchema.index({ userId: 1, createdAt: -1 });
 autoLinksRequestSchema.index({ status: 1, enqueuedAt: 1 });
 autoLinksRequestSchema.index({ userPhone: 1, createdAt: -1 });
 autoLinksRequestSchema.index({ idempotencyKey: 1, createdAt: -1 });
 
-// Methods
 autoLinksRequestSchema.methods.setProcessing = function() {
   this.status = 'processing';
   this.processingStartedAt = new Date();
@@ -207,23 +177,14 @@ autoLinksRequestSchema.methods.setError = function(errorCode, errorMessage, meta
   if (metadata.conversationId) this.conversationId = metadata.conversationId;
 };
 
-/**
- * Check if this request is in a terminal state
- * @returns {boolean}
- */
 autoLinksRequestSchema.methods.isTerminal = function() {
   return ['links_found', 'no_links', 'error'].includes(this.status);
 };
 
-/**
- * Check if this request is still active/in-flight
- * @returns {boolean}
- */
 autoLinksRequestSchema.methods.isActive = function() {
   return ['queued', 'processing'].includes(this.status);
 };
 
-// Static methods
 autoLinksRequestSchema.statics.findByRequestId = function(requestId) {
   return this.findOne({ requestId });
 };
@@ -234,22 +195,6 @@ autoLinksRequestSchema.statics.findByUserId = function(userId, limit = 10) {
     .limit(limit);
 };
 
-/**
- * Find an active (reusable) request by idempotency key
- * 
- * Phase 1b Idempotency Rule (AUTHORITATIVE):
- * - Reuse ONLY if status is 'queued' or 'processing' (active, non-terminal)
- * - Terminal states ('links_found', 'no_links', 'error') are NEVER reused
- * - This prevents serving stale results and ensures each new user intent gets fresh processing
- * 
- * Rationale:
- * - User may retry while job is in-flight → reuse same request (avoid duplicate jobs)
- * - User submits same query after completion → should get NEW search (context may have changed)
- * - Terminal results should not be "cached" via idempotency mechanism
- * 
- * @param {string} idempotencyKey - Deterministic key (userId + normalized partDescription)
- * @returns {Promise<AutoLinksRequest|null>}
- */
 autoLinksRequestSchema.statics.findActiveByIdempotencyKey = function(idempotencyKey) {
   return this.findOne({
     idempotencyKey,
@@ -257,15 +202,6 @@ autoLinksRequestSchema.statics.findActiveByIdempotencyKey = function(idempotency
   }).sort({ createdAt: -1 }); // Most recent first
 };
 
-/**
- * Find most recent request by idempotency key (any status)
- * 
- * Used when BullMQ reports duplicate job ID to resolve the existing request.
- * Does NOT filter by status (needed for error recovery scenarios).
- * 
- * @param {string} idempotencyKey - Deterministic key (userId + normalized partDescription)
- * @returns {Promise<AutoLinksRequest|null>}
- */
 autoLinksRequestSchema.statics.findByIdempotencyKey = function(idempotencyKey) {
   return this.findOne({ idempotencyKey })
     .sort({ createdAt: -1 }); // Most recent first

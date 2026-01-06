@@ -1,3 +1,4 @@
+// Messages tied to Session (direct webhook flow, not human handoff)
 import mongoose from 'mongoose';
 
 const messageSchema = new mongoose.Schema({

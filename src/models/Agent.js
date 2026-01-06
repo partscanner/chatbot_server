@@ -1,14 +1,7 @@
+// Human agent for dashboard (passwordHash excluded from queries by default via select: false)
 import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
 
-/**
- * Agent Model
- * 
- * Represents a human agent who can handle customer conversations
- * via the Agent Dashboard.
- * 
- * Currently supports one agent, but designed to be extensible.
- */
 
 const agentSchema = new mongoose.Schema({
   email: {
@@ -42,11 +35,7 @@ const agentSchema = new mongoose.Schema({
   timestamps: true 
 });
 
-/**
- * Hash password before saving
- */
 agentSchema.pre('save', async function(next) {
-  // Only hash the password if it has been modified (or is new)
   if (!this.isModified('passwordHash')) {
     return next();
   }
@@ -60,14 +49,8 @@ agentSchema.pre('save', async function(next) {
   }
 });
 
-/**
- * Compare provided password with hashed password
- * @param {string} candidatePassword - Plain text password to check
- * @returns {Promise<boolean>} True if password matches
- */
 agentSchema.methods.comparePassword = async function(candidatePassword) {
   try {
-    // Note: this.passwordHash will only be available if we explicitly selected it
     return await bcrypt.compare(candidatePassword, this.passwordHash);
   } catch (error) {
     console.error('[Agent] Error comparing passwords:', error);
@@ -75,10 +58,6 @@ agentSchema.methods.comparePassword = async function(candidatePassword) {
   }
 };
 
-/**
- * Get agent's public profile (without sensitive data)
- * @returns {object} Public agent data
- */
 agentSchema.methods.toPublicProfile = function() {
   return {
     id: this._id,

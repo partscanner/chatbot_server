@@ -1,3 +1,4 @@
+// Part request created when user completes bot flow (direct webhook only, not Studio)
 import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
@@ -71,7 +72,6 @@ const PartRequestSchema = new Schema({
     default: null
   },
   
-  // Support tracking fields (Phase 5)
   followUpAt: {
     type: Date,
     default: null,
@@ -111,13 +111,11 @@ const PartRequestSchema = new Schema({
   }
 });
 
-// Composite index for common queries
 PartRequestSchema.index({ user: 1, status: 1 });
 PartRequestSchema.index({ session: 1, createdAt: -1 });
 PartRequestSchema.index({ followUpAt: 1, status: 1 }); // For follow-up queries
 PartRequestSchema.index({ hasUnreadAfterBot: 1, status: 1 }); // For unread queries
 
-// Keep updatedAt fresh
 PartRequestSchema.pre('save', function(next) {
   this.updatedAt = new Date();
   next();
