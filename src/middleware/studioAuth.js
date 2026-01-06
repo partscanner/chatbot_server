@@ -1,20 +1,5 @@
 import config from '../config/env.js';
 
-/**
- * Studio Webhook Authentication Middleware
- * 
- * Shared-secret authentication for Twilio Studio webhook endpoint.
- * Phase 1.2: Security & Hardening
- * 
- * If STUDIO_WEBHOOK_SECRET is set in environment:
- *   - Requires X-Studio-Secret header to match
- *   - Returns 403 if missing or wrong (JSON response for Studio)
- * 
- * If STUDIO_WEBHOOK_SECRET is NOT set:
- *   - Allows all requests (dev-only mode)
- *   - Logs warning on first request
- */
-
 let warningLogged = false;
 
 export function studioAuth(req, res, next) {

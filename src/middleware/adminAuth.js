@@ -1,19 +1,5 @@
 import config from '../config/env.js';
 
-/**
- * Admin Authentication Middleware
- * 
- * Simple token-based authentication for admin API endpoints.
- * Phase 5: Support Dashboard & Admin API
- * 
- * If ADMIN_API_TOKEN is set in environment:
- *   - Requires x-admin-token header to match
- *   - Returns 401 if missing or wrong
- * 
- * If ADMIN_API_TOKEN is NOT set:
- *   - Allows all requests (dev-only mode)
- *   - Logs warning on startup
- */
 
 let warningLogged = false;
 
