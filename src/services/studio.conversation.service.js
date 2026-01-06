@@ -1,17 +1,3 @@
-/**
- * Studio Conversation Service
- * 
- * Implements a user-based finite-state machine for Twilio Studio integration.
- * Each user has a state field that tracks their position in the conversation flow.
- * 
- * States:
- * - idle: No active flow, new conversation
- * - awaiting_plate: Waiting for license plate input
- * - menu_for_saved_car: User has saved vehicle, choosing between options 1 or 2
- * - awaiting_part_for_saved_car: Waiting for part description for saved car
- * - awaiting_part_for_new_car: Waiting for part description for newly resolved car
- */
-
 import User from '../models/User.js';
 import Session from '../models/Session.js';
 import Message from '../models/Message.js';
@@ -31,21 +17,8 @@ import config from '../config/runtimeEnv.js';
 import { enqueueAutoLinksSend } from '../infrastructure/queue/enqueueService.js';
 import { EnqueueError } from '../infrastructure/queue/EnqueueError.js';
 
-/**
- * Normalize vehicle data for AutoLinksRequest
- * Maps `make` → `manufacturer` and ensures required fields
- * 
- * Normalization rules:
- * - manufacturer: vehicle.manufacturer || vehicle.make || ''
- * - year: convert to string (number → string) - required by payload validator
- * - plate: vehicle.plate || fallbackPlate || ''
- * 
- * @param {object} vehicle - Raw vehicle object from user.lastVehicle
- * @param {string} fallbackPlate - Fallback plate from user.lastPlate
- * @returns {object} Normalized vehicle with manufacturer and year as strings
- */
+// Maps `make` → `manufacturer`, converts year to string for payload validator
 function normalizeVehicleForEnqueue(vehicle, fallbackPlate = '') {
-  // Normalize year to string (handle both string and number inputs)
   let yearStr = '';
   if (vehicle.year) {
     yearStr = typeof vehicle.year === 'number' 
@@ -65,14 +38,6 @@ function normalizeVehicleForEnqueue(vehicle, fallbackPlate = '') {
   return normalized;
 }
 
-/**
- * Build agent summary line for automation status.
- * Phase 2 Patch: Add fallback visibility for agents.
- * Phase 3: Make explicit whether user received auto-results.
- * 
- * @param {Object} preHandoffResult - Pre-handoff automation result
- * @returns {string} Agent-visible automation status line
- */
 function buildAutomationStatusLine(preHandoffResult) {
   const { status, results, errorCode } = preHandoffResult;
   
@@ -90,22 +55,11 @@ function buildAutomationStatusLine(preHandoffResult) {
   }
 }
 
-/**
- * Appends the restart hint to user-facing replies.
- * @param {string} text - The reply text
- * @param {string} lng - Language code
- * @returns {string} Text with restart hint appended
- */
 function withRestartHint(text, lng = 'he') {
   const hint = getMessage(lng, 'restartHint', {});
   return `${text}\n\n${hint}`;
 }
 
-/**
- * Loads or creates a user by phone number.
- * @param {string} phone - Normalized phone number
- * @returns {Promise<object>} User document
- */
 export async function loadOrCreateUser(phone) {
   let user = await User.findOne({ phone });
   
@@ -121,11 +75,6 @@ export async function loadOrCreateUser(phone) {
   return user;
 }
 
-/**
- * Extracts a valid Israeli license plate (7-8 consecutive digits) from text.
- * @param {string} text - Message text
- * @returns {string|null} Normalized plate or null if not found
- */
 export function extractPlateFromText(text) {
   console.log(`[PlateDebug] 🔍 extractPlateFromText called`);
   console.log(`[PlateDebug] 📝 Raw text input: "${text}"`);
@@ -137,12 +86,10 @@ export function extractPlateFromText(text) {
     return null;
   }
   
-  // Extract digits only for debugging
   const digitsOnly = text.replace(/\D/g, '');
   console.log(`[PlateDebug] 🔢 Digits only: "${digitsOnly}"`);
   console.log(`[PlateDebug] 🔢 Digits length: ${digitsOnly.length}`);
   
-  // Look for 7-8 consecutive digits
   const match = text.match(/\d{7,8}/);
   console.log(`[PlateDebug] 🎯 Regex match result: ${match ? match[0] : 'null'}`);
   
@@ -163,11 +110,6 @@ export function extractPlateFromText(text) {
   return result;
 }
 
-/**
- * Builds a formatted vehicle details block.
- * @param {object} vehicle - Vehicle data
- * @returns {string} Formatted details block
- */
 function buildVehicleDetailsBlock(vehicle) {
   const { plate, make, model, year, color } = vehicle || {};
   const lines = [];
@@ -194,26 +136,15 @@ function buildVehicleDetailsBlock(vehicle) {
   return lines.join('\n');
 }
 
-/**
- * Handles the "idle" state - user has no active flow.
- * @param {object} user - User document
- * @param {string} messageBody - Incoming message text
- * @returns {Promise<object>} Response with reply, handoff, handoff_message
- */
 export async function handleIdle(user, messageBody) {
   console.log(`[StudioConvo] handleIdle - user: ${user.phone}`);
   
-  // Check if user has a saved vehicle
   if (user.lastVehicle && user.lastPlate) {
     console.log(`[StudioConvo] User has saved vehicle: ${user.lastPlate}`);
     
-    // Build vehicle details block
     const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
-    
-    // Send greeting with menu
     const reply = getMessage(user.language || 'he', 'savedVehicleMenu', { detailsBlock });
     
-    // Update state to menu_for_saved_car
     user.state = 'menu_for_saved_car';
     await user.save();
     
@@ -225,10 +156,8 @@ export async function handleIdle(user, messageBody) {
   } else {
     console.log(`[StudioConvo] No saved vehicle, asking for plate`);
     
-    // No saved vehicle, ask for plate
     const reply = getMessage(user.language || 'he', 'welcome', {});
     
-    // Update state to awaiting_plate
     user.state = 'awaiting_plate';
     await user.save();
     
@@ -240,12 +169,6 @@ export async function handleIdle(user, messageBody) {
   }
 }
 
-/**
- * Handles the "menu_for_saved_car" state - user choosing option 1 or 2.
- * @param {object} user - User document
- * @param {string} messageBody - Incoming message text
- * @returns {Promise<object>} Response with reply, handoff, handoff_message
- */
 export async function handleMenuForSavedCar(user, messageBody) {
   console.log(`[StudioConvo] handleMenuForSavedCar - user: ${user.phone}, message: "${messageBody}"`);
   
@@ -254,10 +177,8 @@ export async function handleMenuForSavedCar(user, messageBody) {
   if (normalizedInput === '1') {
     console.log(`[StudioConvo] User chose option 1: search parts for saved car`);
     
-    // Ask for part description for saved car
     const reply = getMessage(user.language || 'he', 'askPartForSavedCar', {});
     
-    // Update state
     user.state = 'awaiting_part_for_saved_car';
     await user.save();
     
@@ -269,10 +190,8 @@ export async function handleMenuForSavedCar(user, messageBody) {
   } else if (normalizedInput === '2') {
     console.log(`[StudioConvo] User chose option 2: search for new car`);
     
-    // Ask for new license plate
     const reply = getMessage(user.language || 'he', 'welcome', {});
     
-    // Update state
     user.state = 'awaiting_plate';
     await user.save();
     
@@ -284,10 +203,8 @@ export async function handleMenuForSavedCar(user, messageBody) {
   } else {
     console.log(`[StudioConvo] Invalid menu choice: "${normalizedInput}"`);
     
-    // Invalid input, ask again
     const reply = getMessage(user.language || 'he', 'menuInvalidChoice', {});
     
-    // Keep state as menu_for_saved_car
     return {
       reply,
       handoff: false,
@@ -296,12 +213,6 @@ export async function handleMenuForSavedCar(user, messageBody) {
   }
 }
 
-/**
- * Handles the "awaiting_plate" state - waiting for license plate.
- * @param {object} user - User document
- * @param {string} messageBody - Incoming message text
- * @returns {Promise<object>} Response with reply, handoff, handoff_message
- */
 export async function handleAwaitingPlate(user, messageBody) {
   console.log(`[StudioConvo] ========================================`);
   console.log(`[StudioConvo] handleAwaitingPlate - START`);
@@ -311,7 +222,6 @@ export async function handleAwaitingPlate(user, messageBody) {
   console.log(`[StudioConvo] handleAwaitingPlate - text type: ${typeof messageBody}`);
   console.log(`[StudioConvo] ========================================`);
   
-  // Try to extract valid plate
   const plate = extractPlateFromText(messageBody);
   
   console.log(`[StudioConvo] handleAwaitingPlate - extracted plate result: ${plate}`);
@@ -320,10 +230,8 @@ export async function handleAwaitingPlate(user, messageBody) {
     console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: invalid plate format, asking user to retry`);
     console.log(`[StudioConvo] handleAwaitingPlate - original message was: "${messageBody}"`);
     
-    // Invalid plate, ask again
     const reply = getMessage(user.language || 'he', 'invalidPlateRetry', {});
     
-    // Keep state as awaiting_plate
     return {
       reply,
       handoff: false,
@@ -333,7 +241,6 @@ export async function handleAwaitingPlate(user, messageBody) {
   
   console.log(`[StudioConvo] handleAwaitingPlate - Valid plate extracted: ${plate}, calling gov API...`);
   
-  // Call government API to resolve vehicle
   const vehicleResult = await fetchVehicleByPlate(plate);
   
   console.log(`[StudioConvo] handleAwaitingPlate - Gov API returned - found: ${vehicleResult.found}`);
@@ -342,10 +249,8 @@ export async function handleAwaitingPlate(user, messageBody) {
     console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: plate not found in gov API, asking user to retry`);
     console.log(`[StudioConvo] handleAwaitingPlate - plate was: ${plate}`);
     
-    // Vehicle not found, ask to retry
     const reply = getMessage(user.language || 'he', 'plateNotFoundRetry', {});
     
-    // Keep state as awaiting_plate
     return {
       reply,
       handoff: false,
@@ -356,7 +261,6 @@ export async function handleAwaitingPlate(user, messageBody) {
   console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: vehicle resolved successfully for plate ${plate}`);
   console.log(`[StudioConvo] handleAwaitingPlate - Vehicle: ${vehicleResult.data.make} ${vehicleResult.data.model}`);
   
-  // Save vehicle to user
   user.lastPlate = plate;
   user.lastVehicle = {
     plate,
@@ -366,7 +270,7 @@ export async function handleAwaitingPlate(user, messageBody) {
     color: vehicleResult.data.color
   };
   
-  // Also update the vehicles array for backward compatibility
+  // Backward compat: also update vehicles array
   user.upsertVehicle({
     plate,
     make: vehicleResult.data.make,
@@ -379,7 +283,6 @@ export async function handleAwaitingPlate(user, messageBody) {
   user.state = 'awaiting_part_for_new_car';
   await user.save();
   
-  // Build vehicle details and reply
   const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
   const vehicleFoundMsg = getMessage(user.language || 'he', 'vehicleFound', { detailsBlock });
   const askPartMsg = getMessage(user.language || 'he', 'askPartForNewCar', {});
@@ -393,13 +296,6 @@ export async function handleAwaitingPlate(user, messageBody) {
   };
 }
 
-/**
- * Handles the "awaiting_part_for_saved_car" state.
- * @param {object} user - User document
- * @param {string} messageBody - Incoming message text
- * @param {string} requestId - Request correlation ID (optional)
- * @returns {Promise<object>} Response with reply, handoff, handoff_message
- */
 export async function handleAwaitingPartForSavedCar(user, messageBody, requestId = null) {
   const rid = requestId ? shortId(requestId) : '????????';
   console.log(`[StudioConvo][rid:${rid}] handleAwaitingPartForSavedCar - user: ${user.phone}`);
@@ -409,10 +305,8 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
   if (!partDescription || partDescription.length === 0) {
     console.log(`[StudioConvo][rid:${rid}] Empty part description`);
     
-    // Empty description, ask again
     const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
     
-    // Keep state - no restart hint for error messages
     return {
       reply,
       handoff: false,
@@ -422,16 +316,14 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
   
   console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
   
-  // Phase 2: Check if async auto-links is enabled
   if (config.autoLinks.asyncEnabled) {
     console.log(`[StudioConvo][rid:${rid}] 🚀 Async auto-links ENABLED - enqueueing job`);
     
     try {
-      // Phase 2: NO conversation creation in webhook (worker will create it in Phase 3)
       const rawVehicle = user.lastVehicle || {};
       const vehicle = normalizeVehicleForEnqueue(rawVehicle, user.lastPlate);
       
-      // Defensive guard: manufacturer is required by AutoLinksRequest schema
+      // Manufacturer required by AutoLinksRequest schema
       if (!vehicle.manufacturer) {
         console.error(`[StudioConvo][rid:${rid}] ❌ Missing vehicle.manufacturer after normalization`);
         console.error(`[StudioConvo][rid:${rid}]    Raw vehicle: ${JSON.stringify(rawVehicle)}`);
@@ -447,11 +339,9 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
         };
       }
       
-      // Enqueue the job for async processing
       const enqueueResult = await enqueueAutoLinksSend({
         userId: user._id.toString(),
         userPhone: user.phone,
-        // Phase 2: conversationId removed
         plate: vehicle.plate,
         partDescription,
         vehicle,
@@ -462,14 +352,12 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
       console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
       console.log(`[StudioConvo][rid:${rid}] ✅ RequestId: ${enqueueResult.requestId}`);
       
-      // Send simple acknowledgment (no panel/tracking URLs for customers)
       const processingMessage = getMessage(
         user.language || 'he',
         'partRequestAck',
         {}
       );
       
-      // Reset user state
       user.state = 'idle';
       await user.save();
       
@@ -481,16 +369,12 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
       
-      // Enqueue failed - do NOT return panel URL (job was not successfully enqueued)
-      // Instead, provide actionable instructions to retry
       if (err instanceof EnqueueError) {
         console.error(`[StudioConvo][rid:${rid}] ⚠️  EnqueueError: code=${err.code}, requestId=${err.requestId || 'none'}`);
       }
       
-      // Return actionable retry message (no panel URL)
       const retryMessage = getMessage(user.language || 'he', 'enqueueFailedRetry', {});
       
-      // Reset user to idle so they can restart the flow
       user.state = 'idle';
       await user.save();
       
@@ -502,8 +386,6 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
     }
   }
   
-  // Phase 2: If async is disabled, return simple acknowledgment
-  // (Synchronous fallback path removed - worker handles all link production)
   console.log(`[StudioConvo][rid:${rid}] ℹ️  Async auto-links DISABLED - returning simple acknowledgment`);
   
   const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
@@ -518,13 +400,6 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
   };
 }
 
-/**
- * Handles the "awaiting_part_for_new_car" state.
- * @param {object} user - User document
- * @param {string} messageBody - Incoming message text
- * @param {string} requestId - Request correlation ID (optional)
- * @returns {Promise<object>} Response with reply, handoff, handoff_message
- */
 export async function handleAwaitingPartForNewCar(user, messageBody, requestId = null) {
   const rid = requestId ? shortId(requestId) : '????????';
   console.log(`[StudioConvo][rid:${rid}] handleAwaitingPartForNewCar - user: ${user.phone}`);
@@ -534,10 +409,8 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   if (!partDescription || partDescription.length === 0) {
     console.log(`[StudioConvo][rid:${rid}] Empty part description`);
     
-    // Empty description, ask again
     const reply = getMessage(user.language || 'he', 'partDescriptionEmpty', {});
     
-    // Keep state - no restart hint for error messages
     return {
       reply,
       handoff: false,
@@ -547,16 +420,13 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   
   console.log(`[StudioConvo][rid:${rid}] Part description received: "${partDescription}"`);
   
-  // Phase 2: Check if async auto-links is enabled
   if (config.autoLinks.asyncEnabled) {
     console.log(`[StudioConvo][rid:${rid}] 🚀 Async auto-links ENABLED - enqueueing job`);
     
     try {
-      // Phase 2: NO conversation creation in webhook (worker will create it in Phase 3)
       const rawVehicle = user.lastVehicle || {};
       const vehicle = normalizeVehicleForEnqueue(rawVehicle, user.lastPlate);
       
-      // Defensive guard: manufacturer is required by AutoLinksRequest schema
       if (!vehicle.manufacturer) {
         console.error(`[StudioConvo][rid:${rid}] ❌ Missing vehicle.manufacturer after normalization`);
         console.error(`[StudioConvo][rid:${rid}]    Raw vehicle: ${JSON.stringify(rawVehicle)}`);
@@ -572,11 +442,9 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
         };
       }
       
-      // Enqueue the job for async processing
       const enqueueResult = await enqueueAutoLinksSend({
         userId: user._id.toString(),
         userPhone: user.phone,
-        // Phase 2: conversationId removed
         plate: vehicle.plate,
         partDescription,
         vehicle,
@@ -587,14 +455,12 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
       console.log(`[StudioConvo][rid:${rid}] ✅ Job enqueued: ${enqueueResult.jobId}`);
       console.log(`[StudioConvo][rid:${rid}] ✅ RequestId: ${enqueueResult.requestId}`);
       
-      // Send simple acknowledgment (no panel/tracking URLs for customers)
       const processingMessage = getMessage(
         user.language || 'he',
         'partRequestAck',
         {}
       );
       
-      // Reset user state
       user.state = 'idle';
       await user.save();
       
@@ -606,16 +472,12 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
       
-      // Enqueue failed - do NOT return panel URL (job was not successfully enqueued)
-      // Instead, provide actionable instructions to retry
       if (err instanceof EnqueueError) {
         console.error(`[StudioConvo][rid:${rid}] ⚠️  EnqueueError: code=${err.code}, requestId=${err.requestId || 'none'}`);
       }
       
-      // Return actionable retry message (no panel URL)
       const retryMessage = getMessage(user.language || 'he', 'enqueueFailedRetry', {});
       
-      // Reset user to idle so they can restart the flow
       user.state = 'idle';
       await user.save();
       
@@ -627,8 +489,6 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
     }
   }
   
-  // Phase 2: If async is disabled, return simple acknowledgment
-  // (Synchronous fallback path removed - worker handles all link production)
   console.log(`[StudioConvo][rid:${rid}] ℹ️  Async auto-links DISABLED - returning simple acknowledgment`);
   
   const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
@@ -643,14 +503,6 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   };
 }
 
-/**
- * Main handler for incoming messages in Studio integration.
- * Routes to appropriate state handler based on user's current state.
- * 
- * @param {string} phone - Normalized phone number
- * @param {string} messageBody - Incoming message text
- * @returns {Promise<object>} Response object with reply, handoff, handoff_message
- */
 export async function handleStudioMessage(phone, messageBody, requestId = null) {
   const rid = requestId ? shortId(requestId) : '????????';
   
@@ -663,7 +515,6 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
     console.log(`[StudioConvo][rid:${rid}] Message type: ${typeof messageBody}`);
     console.log(`[StudioConvo][rid:${rid}] ============================================================`);
     
-    // Load or create user
     const user = await loadOrCreateUser(phone);
     
     console.log(`[StudioConvo][rid:${rid}] User loaded - phone: ${user.phone}`);
@@ -672,8 +523,7 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
     console.log(`[StudioConvo][rid:${rid}] User lastPlate: ${user.lastPlate || 'none'}`);
     console.log(`[StudioConvo][rid:${rid}] User lastVehicle: ${user.lastVehicle ? JSON.stringify(user.lastVehicle) : 'none'}`);
     
-    // Global reset command check: "חדש" or "New" (case-insensitive)
-    // IMPORTANT: Check this BEFORE human mode, so users can reset from human mode
+    // Check reset command before human mode, so users can reset from human mode
     const rawText = (messageBody || '').trim();
     const lower = rawText.toLowerCase();
     const isResetCommand = lower === 'new' || lower === 'חדש';
@@ -684,17 +534,14 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
       console.log(`[StudioConvo][rid:${rid}] Resetting user mode from "${user.mode}" to "bot"`);
       console.log(`[StudioConvo][rid:${rid}] Clearing lastPlate and lastVehicle`);
       
-      // Reset state to idle, return to bot mode, and clear vehicle data
       user.state = 'idle';
       user.mode = 'bot';
       user.lastPlate = null;
       user.lastVehicle = null;
       await user.save();
       
-      // Return welcome message asking for license plate (like new user)
       const welcomeReply = getMessage(user.language || 'he', 'welcome', {});
       
-      // Apply restart hint
       return {
         reply: withRestartHint(welcomeReply, user.language || 'he'),
         handoff: false,
@@ -702,13 +549,9 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
       };
     }
     
-    // Check if user is in human mode (conversation with agent)
-    // This check comes AFTER reset command so users can reset from human mode
     if (user.mode === 'human') {
       console.log(`[StudioConvo] 👤 User is in HUMAN mode, checking for open conversation`);
       
-      // Defensive check: Ensure user has an open conversation
-      // This handles edge cases where conversation was closed but mode wasn't reset
       const Conversation = (await import('../models/Conversation.js')).default;
       const openConversation = await Conversation.findOne({
         userId: user._id,
@@ -719,17 +562,13 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
         console.warn(`[StudioConvo] ⚠️  User in HUMAN mode but no open conversation found. Auto-resetting to BOT mode.`);
         console.warn(`[StudioConvo] userId=${user._id}, phone=${user.phone}`);
         
-        // Reset user to bot mode
         user.mode = 'bot';
         user.state = 'idle';
         user.partDescription = null;
         await user.save();
         
         console.log(`[StudioConvo] ✅ User auto-reset to bot mode, continuing with bot flow`);
-        
-        // Continue with bot flow (will be handled by the switch statement below)
       } else {
-        // User has an open conversation, route to human handoff
         console.log(`[StudioConvo][rid:${rid}] Open conversation found: ${openConversation._id}, routing to agent`);
         console.log(`[StudioConvo][rid:${rid}] 💬 Passing message to handleHumanModeMessage: "${messageBody}"`);
         
@@ -741,7 +580,6 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
       }
     }
     
-    // Route to appropriate handler based on state
     console.log(`[StudioConvo][rid:${rid}] Routing to state handler: ${user.state}`);
     let result;
     
@@ -774,8 +612,6 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
         break;
     }
     
-    // Apply restart hint to all non-handoff replies
-    // Handoff replies already have user-facing confirmation without hint
     if (!result.handoff) {
       result.reply = withRestartHint(result.reply, user.language || 'he');
     }
@@ -786,7 +622,6 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
     const rid = requestId ? shortId(requestId) : '????????';
     console.error(`[StudioConvo][rid:${rid}] Error in handleStudioMessage:`, error);
     
-    // Return safe fallback response
     return {
       reply: 'מצטער, נתקלתי בבעיה טכנית. אנא נסה שוב מאוחר יותר.',
       handoff: false,
@@ -805,4 +640,3 @@ export default {
   handleAwaitingPartForSavedCar,
   handleAwaitingPartForNewCar
 };
-

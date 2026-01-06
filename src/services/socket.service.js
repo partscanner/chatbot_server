@@ -1,13 +1,3 @@
-/**
- * Socket.IO Service
- * 
- * Handles real-time updates for the agent dashboard via Socket.IO.
- * 
- * Events:
- * - From client: agent:join, agent:subscribeConversation, agent:unsubscribeConversation
- * - From server: conversation:new, conversation:updated, message:new
- */
-
 import { Server } from 'socket.io';
 import { verifyToken } from '../utils/jwt.js';
 import Agent from '../models/Agent.js';
@@ -15,18 +5,11 @@ import { socketCorsConfig } from '../config/cors.js';
 
 let io = null;
 
-/**
- * Initialize Socket.IO server
- * @param {object} httpServer - HTTP server instance
- * @returns {object} Socket.IO server instance
- */
 export function initializeSocketIO(httpServer) {
-  // Use centralized CORS configuration for consistency with Express REST API
   io = new Server(httpServer, {
     cors: socketCorsConfig
   });
 
-  // Authentication middleware
   io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
@@ -36,14 +19,12 @@ export function initializeSocketIO(httpServer) {
         return next(new Error('Authentication required'));
       }
 
-      // Verify JWT token
       const decoded = verifyToken(token);
       if (!decoded) {
         console.log('[AgentSocket] Connection rejected: Invalid token');
         return next(new Error('Invalid or expired token'));
       }
 
-      // Load agent
       const agent = await Agent.findById(decoded.agentId);
       if (!agent) {
         console.log('[AgentSocket] Connection rejected: Agent not found');
@@ -55,7 +36,6 @@ export function initializeSocketIO(httpServer) {
         return next(new Error('Agent account is inactive'));
       }
 
-      // Attach agent data to socket
       socket.data.agentId = agent._id;
       socket.data.agentEmail = agent.email;
 
@@ -68,22 +48,17 @@ export function initializeSocketIO(httpServer) {
     }
   });
 
-  // Connection handler
   io.on('connection', (socket) => {
     const agentEmail = socket.data.agentEmail;
     console.log(`[AgentSocket] Agent connected: ${agentEmail} (${socket.id})`);
 
-    // Join agent to global "agents" room for broadcasts
     socket.join('agents');
 
-    // Handle agent:join event
     socket.on('agent:join', (data) => {
       console.log(`[AgentSocket] Agent ${agentEmail} joined with data:`, data);
-      // Agent already in "agents" room, just acknowledge
       socket.emit('agent:joined', { success: true });
     });
 
-    // Handle agent:subscribeConversation event
     socket.on('agent:subscribeConversation', (data) => {
       const { conversationId } = data;
       console.log(`[AgentSocket] Agent ${agentEmail} subscribing to conversation: ${conversationId}`);
@@ -96,7 +71,6 @@ export function initializeSocketIO(httpServer) {
       }
     });
 
-    // Handle agent:unsubscribeConversation event
     socket.on('agent:unsubscribeConversation', (data) => {
       const { conversationId } = data;
       console.log(`[AgentSocket] Agent ${agentEmail} unsubscribing from conversation: ${conversationId}`);
@@ -109,7 +83,6 @@ export function initializeSocketIO(httpServer) {
       }
     });
 
-    // Handle disconnect
     socket.on('disconnect', (reason) => {
       console.log(`[AgentSocket] Agent disconnected: ${agentEmail} (${socket.id}) - ${reason}`);
     });
@@ -120,26 +93,14 @@ export function initializeSocketIO(httpServer) {
   return io;
 }
 
-/**
- * Get Socket.IO server instance
- * @returns {object|null} Socket.IO server instance
- */
 export function getSocketIO() {
   return io;
 }
 
-/**
- * Normalize conversation object to ensure workflowStatus is always present
- * Defensive normalization for legacy conversations that may not have the field
- * Phase 3: Also include automation flags for agent dashboard filtering
- * 
- * @param {object} conversation - Conversation object
- * @returns {object} Normalized conversation with workflowStatus and automation guaranteed
- */
+// Defensive: normalize workflowStatus for legacy conversations (defaults to 'new')
 function normalizeConversation(conversation) {
   if (!conversation) return conversation;
   
-  // Defensive: Ensure workflowStatus is always present (defaults to 'new' for legacy docs)
   const normalized = { ...conversation };
   
   if (normalized.workflowStatus === null || normalized.workflowStatus === undefined) {
@@ -147,7 +108,6 @@ function normalizeConversation(conversation) {
     normalized.workflowStatus = 'new';
   }
   
-  // Phase 3: Include automation flags if present (for easy agent dashboard filtering)
   if (conversation.automation) {
     normalized.automation = conversation.automation;
   }
@@ -155,17 +115,11 @@ function normalizeConversation(conversation) {
   return normalized;
 }
 
-/**
- * Emit conversation:new event to all agents
- * @param {object} conversation - Conversation object
- * @param {string} requestId - Optional request correlation ID
- */
 export function emitConversationNew(conversation, requestId = null) {
   if (io) {
     const normalized = normalizeConversation(conversation);
     const payload = { conversation: normalized };
     
-    // Include requestId as optional metadata if provided (merge with existing meta)
     if (requestId) {
       payload.meta = { ...(payload.meta || {}), requestId };
     }
@@ -175,17 +129,11 @@ export function emitConversationNew(conversation, requestId = null) {
   }
 }
 
-/**
- * Emit conversation:updated event to all agents
- * @param {object} conversation - Conversation object
- * @param {string} requestId - Optional request correlation ID
- */
 export function emitConversationUpdated(conversation, requestId = null) {
   if (io) {
     const normalized = normalizeConversation(conversation);
     const payload = { conversation: normalized };
     
-    // Include requestId as optional metadata if provided (merge with existing meta)
     if (requestId) {
       payload.meta = { ...(payload.meta || {}), requestId };
     }
@@ -195,17 +143,10 @@ export function emitConversationUpdated(conversation, requestId = null) {
   }
 }
 
-/**
- * Emit message:new event to all agents
- * @param {string} conversationId - Conversation ID
- * @param {object} message - Message object
- * @param {string} requestId - Optional request correlation ID
- */
 export function emitMessageNew(conversationId, message, requestId = null) {
   if (io) {
     const payload = { conversationId, message };
     
-    // Include requestId as optional metadata if provided (merge with existing meta)
     if (requestId) {
       payload.meta = { ...(payload.meta || {}), requestId };
     }
@@ -215,15 +156,8 @@ export function emitMessageNew(conversationId, message, requestId = null) {
   }
 }
 
-/**
- * Emit pre-handoff automation result to agents
- * @param {string} conversationId - Conversation ID
- * @param {Object} preHandoffData - Pre-handoff data with status/results
- * @param {string} requestId - Optional request correlation ID
- */
 export function emitPreHandoffResult(conversationId, preHandoffData, requestId = null) {
   if (io) {
-    // Emit conversation:n8n_results event with enhanced badge data
     const payload = {
       conversationId,
       status: preHandoffData.status,
@@ -238,7 +172,6 @@ export function emitPreHandoffResult(conversationId, preHandoffData, requestId =
       normalized: preHandoffData.normalized || null,
     };
     
-    // Include requestId as optional metadata if provided (merge with existing meta)
     if (requestId) {
       payload.meta = { ...(payload.meta || {}), requestId };
     }
@@ -264,4 +197,3 @@ export default {
   emitMessageNew,
   emitPreHandoffResult
 };
-

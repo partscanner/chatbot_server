@@ -1,43 +1,14 @@
-/**
- * Outbound Message Service
- * 
- * Phase 2: Service for sending messages directly to users via messaging providers
- * 
- * This service provides a clean interface for the worker to send auto-links messages
- * to users without going through the Studio webhook flow.
- * 
- * Features:
- * - Sends messages via Twilio/Meta provider (raw text, no i18n)
- * - Persists outbound messages to ConversationMessage collection
- * - Updates conversation metadata (lastMessageAt, lastMessagePreview, etc.)
- * - Structured logging for debugging
- * 
- * Usage:
- *   import { sendAutoLinksMessage } from './outbound.message.service.js';
- *   
- *   await sendAutoLinksMessage({
- *     userPhone: '972501234567',
- *     messageText: 'Here are the search results...',
- *     conversationId: '507f1f77bcf86cd799439012',
- *     userId: '507f1f77bcf86cd799439011'
- *   });
- */
-
 import config from '../config/runtimeEnv.js';
 import Conversation from '../models/Conversation.js';
 import ConversationMessage from '../models/ConversationMessage.js';
 import twilio from 'twilio';
 
-// Dry-run mode for testing (set via environment variable)
 const DRY_RUN_MODE = process.env.OUTBOUND_DRY_RUN === 'true';
 
 if (DRY_RUN_MODE) {
   console.log('[OUTBOUND] ⚠️  DRY-RUN MODE ENABLED - Messages will not be sent');
 }
 
-/**
- * Send message via Twilio WhatsApp API
- */
 async function sendViaTwilio(recipientPhone, messageText) {
   const accountSid = config.twilio.accountSid;
   const authToken = config.twilio.authToken;
@@ -45,7 +16,6 @@ async function sendViaTwilio(recipientPhone, messageText) {
   
   const client = twilio(accountSid, authToken);
   
-  // Format the FROM number (should already be "whatsapp:+..." from env)
   let twilioFrom;
   if (whatsappNumber.startsWith('whatsapp:')) {
     twilioFrom = whatsappNumber;
@@ -54,7 +24,6 @@ async function sendViaTwilio(recipientPhone, messageText) {
     twilioFrom = `whatsapp:${phoneWithPlus}`;
   }
   
-  // Format the TO number
   const phoneWithPlus = recipientPhone.startsWith('+') ? recipientPhone : `+${recipientPhone}`;
   const twilioTo = phoneWithPlus.startsWith('whatsapp:') ? phoneWithPlus : `whatsapp:${phoneWithPlus}`;
   
@@ -72,9 +41,6 @@ async function sendViaTwilio(recipientPhone, messageText) {
   };
 }
 
-/**
- * Send message via Meta Graph API
- */
 async function sendViaMeta(recipientPhone, messageText) {
   const phoneNumberId = config.whatsapp.phoneNumberId;
   const accessToken = config.whatsapp.accessToken;
@@ -115,38 +81,23 @@ async function sendViaMeta(recipientPhone, messageText) {
   };
 }
 
-/**
- * Send auto-links message to user
- * 
- * Phase 3: Updated to support null conversationId (conversation created AFTER send)
- * 
- * @param {Object} params
- * @param {string} params.userPhone - User's phone number (normalized)
- * @param {string} params.messageText - Message content to send
- * @param {string|null} params.conversationId - Conversation MongoDB ObjectId (Phase 3: can be null)
- * @param {string} params.userId - User MongoDB ObjectId
- * @param {string} [params.jobId] - BullMQ job ID (for tracking)
- * @param {string} [params.requestId] - AutoLinksRequest ID (for tracking)
- * @returns {Promise<{ success: boolean, messageId?: string, error?: string, dryRun?: boolean }>}
- */
+// conversationId can be null (conversation created after send)
 export async function sendAutoLinksMessage(params) {
   const { userPhone, messageText, conversationId, userId, jobId, requestId } = params;
   
   console.log('[OUTBOUND] 📤 Sending auto-links message');
   console.log(`[OUTBOUND]    To: ${userPhone}`);
-  console.log(`[OUTBOUND]    ConversationId: ${conversationId || 'null (Phase 3)'}`);
+  console.log(`[OUTBOUND]    ConversationId: ${conversationId || 'null'}`);
   console.log(`[OUTBOUND]    JobId: ${jobId || 'N/A'}`);
   console.log(`[OUTBOUND]    Provider: ${config.messagingProvider}`);
   console.log(`[OUTBOUND]    Dry-run: ${DRY_RUN_MODE}`);
   
   try {
-    // Dry-run mode: simulate send without calling provider
     if (DRY_RUN_MODE) {
       console.log('[OUTBOUND] 🧪 DRY-RUN: Simulating message send');
       console.log(`[OUTBOUND]    Message length: ${messageText.length} chars`);
       console.log(`[OUTBOUND]    Message preview: ${messageText.substring(0, 100)}...`);
       
-      // Phase 3: Only persist if conversationId exists (conversation created after send)
       let persistedMessageId = null;
       if (conversationId) {
         try {
@@ -172,7 +123,6 @@ export async function sendAutoLinksMessage(params) {
           console.error(`[OUTBOUND] ⚠️  DRY-RUN: Failed to persist message: ${err.message}`);
         }
         
-        // Simulate conversation update
         try {
           await Conversation.findByIdAndUpdate(conversationId, {
             lastMessageAt: new Date(),
@@ -186,7 +136,7 @@ export async function sendAutoLinksMessage(params) {
           console.error(`[OUTBOUND] ⚠️  DRY-RUN: Failed to update conversation: ${err.message}`);
         }
       } else {
-        console.log(`[OUTBOUND] ⏭️  DRY-RUN: Skipping persistence (conversationId is null - Phase 3)`);
+        console.log(`[OUTBOUND] ⏭️  DRY-RUN: Skipping persistence (conversationId is null)`);
       }
       
       return {
@@ -197,7 +147,6 @@ export async function sendAutoLinksMessage(params) {
       };
     }
     
-    // Real send mode
     const startTime = Date.now();
     
     let result;
@@ -220,7 +169,6 @@ export async function sendAutoLinksMessage(params) {
     console.log(`[OUTBOUND] ✅ Message sent successfully (${elapsedMs}ms)`);
     console.log(`[OUTBOUND]    Provider Message ID: ${result.messageId || 'N/A'}`);
     
-    // Phase 3: Only persist if conversationId exists (conversation created after send)
     let persistedMessageId = null;
     if (conversationId) {
       try {
@@ -229,7 +177,7 @@ export async function sendAutoLinksMessage(params) {
           direction: 'outbound',
           text: messageText,
           userId,
-          agentId: null, // Auto-links are from system, not a specific agent
+          agentId: null,
           source: 'worker',
           providerMessageId: result.messageId || null,
           metadata: {
@@ -243,10 +191,8 @@ export async function sendAutoLinksMessage(params) {
         console.log(`[OUTBOUND] ✅ Message persisted: ${persistedMessageId}`);
       } catch (err) {
         console.error(`[OUTBOUND] ⚠️  Failed to persist message: ${err.message}`);
-        // Non-critical: message was sent, just not persisted
       }
       
-      // Update conversation metadata
       try {
         await Conversation.findByIdAndUpdate(conversationId, {
           lastMessageAt: new Date(),
@@ -258,10 +204,9 @@ export async function sendAutoLinksMessage(params) {
         console.log(`[OUTBOUND] ✅ Conversation metadata updated`);
       } catch (err) {
         console.error(`[OUTBOUND] ⚠️  Failed to update conversation: ${err.message}`);
-        // Non-critical
       }
     } else {
-      console.log(`[OUTBOUND] ⏭️  Skipping persistence (conversationId is null - Phase 3)`);
+      console.log(`[OUTBOUND] ⏭️  Skipping persistence (conversationId is null)`);
     }
     
     return {
@@ -279,12 +224,6 @@ export async function sendAutoLinksMessage(params) {
   }
 }
 
-/**
- * Check if auto-links have already been sent for a conversation (idempotency)
- * 
- * @param {string} conversationId - Conversation MongoDB ObjectId
- * @returns {Promise<{ sent: boolean, sentAt?: Date, jobId?: string }>}
- */
 export async function checkAutoLinksSent(conversationId) {
   try {
     const conversation = await Conversation.findById(conversationId);
@@ -311,13 +250,6 @@ export async function checkAutoLinksSent(conversationId) {
   }
 }
 
-/**
- * Mark auto-links as sent (idempotency tracking)
- * 
- * @param {string} conversationId - Conversation MongoDB ObjectId
- * @param {string} [jobId] - BullMQ job ID
- * @returns {Promise<{ success: boolean }>}
- */
 export async function markAutoLinksSent(conversationId, jobId = null) {
   try {
     await Conversation.findByIdAndUpdate(conversationId, {

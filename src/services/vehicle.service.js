@@ -1,12 +1,10 @@
-// Israeli Government Vehicle API integration
-// Uses 'filters' parameter with plate number as numeric value
+// Uses 'filters' parameter with plate as numeric value (Gov API requirement)
 
 import config from '../config/env.js';
 import { normalizeMakeModel } from '../utils/normalizeMakeModel.js';
 
 const PLATE_FIELD_NAME = 'mispar_rechev';
 
-// Gov API requires plate as number, not string
 function buildApiUrl(resourceId, plate) {
   const baseUrl = config.govApi.baseUrl;
   const sanitizedNumber = Number(String(plate).replace(/\D/g, ''));
