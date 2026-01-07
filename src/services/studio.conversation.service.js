@@ -60,12 +60,12 @@ function withRestartHint(text, lng = 'he') {
   return `${text}\n\n${hint}`;
 }
 
-export async function loadOrCreateUser(phone) {
-  let user = await User.findOne({ phone });
+export async function loadOrCreateUser(phone, userModel = User) {
+  let user = await userModel.findOne({ phone });
   
   if (!user) {
     console.log(`📝 [StudioConvo] Creating new user: ${phone}`);
-    user = await User.create({
+    user = await userModel.create({
       phone,
       language: 'he',
       state: 'idle'
@@ -136,8 +136,9 @@ function buildVehicleDetailsBlock(vehicle) {
   return lines.join('\n');
 }
 
-export async function handleIdle(user, messageBody) {
+export async function handleIdle(user, messageBody, vehicleService = fetchVehicleByPlate) {
   console.log(`[StudioConvo] handleIdle - user: ${user.phone}`);
+  console.log(`[StudioConvo] handleIdle - incoming message: "${messageBody}"`);
   
   if (user.lastVehicle && user.lastPlate) {
     console.log(`[StudioConvo] User has saved vehicle: ${user.lastPlate}`);
@@ -153,13 +154,67 @@ export async function handleIdle(user, messageBody) {
       handoff: false,
       handoff_message: null
     };
-  } else {
-    console.log(`[StudioConvo] No saved vehicle, asking for plate`);
+  }
+  
+  // No saved vehicle - check if the incoming message is a plate
+  console.log(`[StudioConvo] No saved vehicle, checking if message is a valid plate...`);
+  
+  const plate = extractPlateFromText(messageBody);
+  
+  if (plate) {
+    console.log(`[StudioConvo] handleIdle - Valid plate detected in idle state: ${plate}`);
+    console.log(`[StudioConvo] handleIdle - Processing plate immediately (no need to ask for plate)`);
     
-    const reply = getMessage(user.language || 'he', 'welcome', {});
+    const vehicleDTO = await vehicleService(plate);
     
-    user.state = 'awaiting_plate';
+    console.log(`[StudioConvo] handleIdle - Gov API returned - make: ${vehicleDTO.make || 'null'}`);
+    
+    // Check if vehicle was found (DTO returns null fields when not found)
+    if (!vehicleDTO.make) {
+      console.log(`[StudioConvo] handleIdle - Plate not found in gov API: ${plate}`);
+      
+      const reply = getMessage(user.language || 'he', 'plateNotFoundRetry', {});
+      
+      user.state = 'awaiting_plate';
+      await user.save();
+      
+      return {
+        reply,
+        handoff: false,
+        handoff_message: null
+      };
+    }
+    
+    console.log(`[StudioConvo] handleIdle - Vehicle resolved successfully for plate ${plate}`);
+    console.log(`[StudioConvo] handleIdle - Vehicle: ${vehicleDTO.make} ${vehicleDTO.model}`);
+    
+    user.lastPlate = plate;
+    user.lastVehicle = {
+      plate,
+      make: vehicleDTO.make,
+      model: vehicleDTO.model,
+      year: vehicleDTO.year,
+      color: vehicleDTO.color
+    };
+    
+    // Backward compat: also update vehicles array
+    user.upsertVehicle({
+      plate,
+      make: vehicleDTO.make,
+      model: vehicleDTO.model,
+      year: vehicleDTO.year,
+      color: vehicleDTO.color,
+      isActiveData: false // DTO doesn't include source info
+    });
+    
+    user.state = 'awaiting_part_for_new_car';
     await user.save();
+    
+    const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
+    const vehicleFoundMsg = getMessage(user.language || 'he', 'vehicleFound', { detailsBlock });
+    const askPartMsg = getMessage(user.language || 'he', 'askPartForNewCar', {});
+    
+    const reply = `${vehicleFoundMsg}\n\n${askPartMsg}`;
     
     return {
       reply,
@@ -167,6 +222,20 @@ export async function handleIdle(user, messageBody) {
       handoff_message: null
     };
   }
+  
+  // Not a valid plate - ask for plate
+  console.log(`[StudioConvo] handleIdle - No saved vehicle and message is not a valid plate, asking for plate`);
+  
+  const reply = getMessage(user.language || 'he', 'welcome', {});
+  
+  user.state = 'awaiting_plate';
+  await user.save();
+  
+  return {
+    reply,
+    handoff: false,
+    handoff_message: null
+  };
 }
 
 export async function handleMenuForSavedCar(user, messageBody) {
@@ -503,7 +572,8 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
   };
 }
 
-export async function handleStudioMessage(phone, messageBody, requestId = null) {
+export async function handleStudioMessage(phone, messageBody, requestId = null, options = {}) {
+  const { vehicleService = fetchVehicleByPlate, userModel = User } = options;
   const rid = requestId ? shortId(requestId) : '????????';
   
   try {
@@ -515,7 +585,7 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
     console.log(`[StudioConvo][rid:${rid}] Message type: ${typeof messageBody}`);
     console.log(`[StudioConvo][rid:${rid}] ============================================================`);
     
-    const user = await loadOrCreateUser(phone);
+    const user = await loadOrCreateUser(phone, userModel);
     
     console.log(`[StudioConvo][rid:${rid}] User loaded - phone: ${user.phone}`);
     console.log(`[StudioConvo][rid:${rid}] User current state: ${user.state}`);
@@ -585,7 +655,7 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
     
     switch (user.state) {
       case 'idle':
-        result = await handleIdle(user, messageBody);
+        result = await handleIdle(user, messageBody, vehicleService);
         break;
       
       case 'menu_for_saved_car':
@@ -608,7 +678,7 @@ export async function handleStudioMessage(phone, messageBody, requestId = null) 
         console.warn(`[StudioConvo][rid:${rid}] Unknown state: ${user.state}, resetting to idle`);
         user.state = 'idle';
         await user.save();
-        result = await handleIdle(user, messageBody);
+        result = await handleIdle(user, messageBody, vehicleService);
         break;
     }
     
