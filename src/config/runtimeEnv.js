@@ -697,11 +697,14 @@ const config = {
   // Government API
   govApi: {
     baseUrl: govApiBaseUrl,
-    resourceId: govResourceId,
-    resourceIdInactiveWithData: govResourceIdInactiveWithData,
+    resourceId: govResourceId,                      // Legacy property name
+    activeResourceId: govResourceId,                // Alias for vehicle.service.js
+    resourceIdInactiveWithData: govResourceIdInactiveWithData,  // Legacy property name
+    inactiveResourceId: govResourceIdInactiveWithData,  // Alias for vehicle.service.js
     timeoutMs: govApiTimeoutMs,
     retries: govApiRetries,
-    baseDelayMs: govApiBaseDelayMs,
+    baseDelayMs: govApiBaseDelayMs,                 // Legacy property name
+    retryDelay: govApiBaseDelayMs,                  // Alias for vehicle.service.js
     enabled: govApiEnabled,
   },
 
@@ -829,6 +832,10 @@ export function logBootBanner() {
     console.log(`║  Redis:      ${(config.redis.url ? '✅ Connected' : '(not configured)').padEnd(52)}║`);
     console.log(`║  AsyncLinks: ${('ENABLED').padEnd(52)}║`);
   }
+  // Gov API status
+  const govApiStatus = config.govApi.activeResourceId ? '✅ Active' : '❌ Missing';
+  const govApiInactive = config.govApi.inactiveResourceId ? ' + Inactive fallback' : '';
+  console.log(`║  Gov API:    ${(govApiStatus + govApiInactive).padEnd(52)}║`);
   console.log('╚══════════════════════════════════════════════════════════════════╝');
   console.log('');
 }
@@ -900,6 +907,8 @@ export function getRedactedSummary() {
     govApi: {
       enabled: config.govApi.enabled,
       baseUrl: config.govApi.baseUrl,
+      activeResourceId: config.govApi.activeResourceId ? '✅ set' : '❌ missing',
+      inactiveResourceId: config.govApi.inactiveResourceId ? '✅ set (fallback enabled)' : 'ℹ️  not set',
     },
     smtp: {
       host: config.smtp.host || '(not configured)',
