@@ -4,7 +4,7 @@ import Message from '../models/Message.js';
 import PartRequest from '../models/PartRequest.js';
 import Conversation from '../models/Conversation.js';
 import { getMessage } from '../i18n/index.js';
-import { fetchVehicleByPlate } from './vehicle.service.js';
+import { getVehicleInfo as fetchVehicleByPlate } from './vehicle.service.js';
 import { isValidIsraeliPlate } from '../utils/licensePlate.js';
 import { createHandoffConversation, handleHumanModeMessage } from './human.handoff.service.js';
 import { notifyNewPartRequest } from './notification.service.js';
