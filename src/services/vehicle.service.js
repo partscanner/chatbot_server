@@ -108,7 +108,15 @@ async function fetchFromDataset(resourceId, plate, retries = 2, delay = 300) {
   throw lastError || new Error('Unknown error during vehicle fetch');
 }
 
-export async function getVehicleInfo(plate) {
+/**
+ * Fetch vehicle by plate with stable return shape
+ * 
+ * @param {string} plate - License plate number (7-8 digits)
+ * @returns {Promise<{found: boolean, vehicle: VehicleDTO|null}>}
+ * - found: true if vehicle exists in gov database
+ * - vehicle: VehicleDTO with vehicle data (or null if not found)
+ */
+export async function fetchVehicleByPlate(plate) {
   if (!plate || String(plate).trim().length < 6) {
     throw new Error('Invalid license plate: must be at least 6 digits');
   }
@@ -139,9 +147,17 @@ export async function getVehicleInfo(plate) {
 
     if (!record) {
       console.log(`📭 [GovAPI] No vehicle found for plate ${cleanPlate} in any dataset`);
+      return {
+        found: false,
+        vehicle: vehicleDTO  // DTO with null fields
+      };
     }
 
-    return vehicleDTO;
+    console.log(`✅ [GovAPI] Vehicle found: ${vehicleDTO.make} ${vehicleDTO.model}`);
+    return {
+      found: true,
+      vehicle: vehicleDTO
+    };
 
   } catch (error) {
     console.error(`❌ [GovAPI] Failed to fetch vehicle info for plate ${cleanPlate}:`, error.message);
@@ -149,6 +165,19 @@ export async function getVehicleInfo(plate) {
   }
 }
 
+/**
+ * Get vehicle info (backward compatibility wrapper)
+ * 
+ * @deprecated Use fetchVehicleByPlate for new code (returns stable shape with found flag)
+ * @param {string} plate - License plate number
+ * @returns {Promise<VehicleDTO>} Vehicle DTO (with null fields if not found)
+ */
+export async function getVehicleInfo(plate) {
+  const { vehicle } = await fetchVehicleByPlate(plate);
+  return vehicle;
+}
+
 export default {
-  getVehicleInfo
+  getVehicleInfo,
+  fetchVehicleByPlate
 };

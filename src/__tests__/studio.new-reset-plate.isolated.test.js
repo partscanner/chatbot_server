@@ -58,7 +58,7 @@ describe('Studio "New" → Immediate Plate Processing (Isolated)', () => {
     };
   };
   
-  // Mock vehicle service
+  // Mock vehicle service - returns stable { found, vehicle } shape
   let vehicleLookupCallCount = 0;
   const createMockVehicleService = () => {
     return async (plate) => {
@@ -67,25 +67,31 @@ describe('Studio "New" → Immediate Plate Processing (Isolated)', () => {
       // Mock successful lookup for "1234567"
       if (plate === '1234567') {
         return {
-          licenseNumber: '1234567',
-          make: 'TOYOTA',
-          model: 'Corolla',
-          year: 2020,
-          color: 'White',
-          vin: 'ABC123',
-          engine: 'XYZ'
+          found: true,
+          vehicle: {
+            licenseNumber: '1234567',
+            make: 'TOYOTA',
+            model: 'Corolla',
+            year: 2020,
+            color: 'White',
+            vin: 'ABC123',
+            engine: 'XYZ'
+          }
         };
       }
       
-      // Mock not found (DTO with null fields)
+      // Mock not found - returns found: false with DTO containing null fields
       return {
-        licenseNumber: plate,
-        make: null,
-        model: null,
-        year: null,
-        color: null,
-        vin: null,
-        engine: null
+        found: false,
+        vehicle: {
+          licenseNumber: plate,
+          make: null,
+          model: null,
+          year: null,
+          color: null,
+          vin: null,
+          engine: null
+        }
       };
     };
   };

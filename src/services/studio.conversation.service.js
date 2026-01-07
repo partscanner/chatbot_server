@@ -4,7 +4,7 @@ import Message from '../models/Message.js';
 import PartRequest from '../models/PartRequest.js';
 import Conversation from '../models/Conversation.js';
 import { getMessage } from '../i18n/index.js';
-import { getVehicleInfo as fetchVehicleByPlate } from './vehicle.service.js';
+import { fetchVehicleByPlate } from './vehicle.service.js';
 import { isValidIsraeliPlate } from '../utils/licensePlate.js';
 import { createHandoffConversation, handleHumanModeMessage } from './human.handoff.service.js';
 import { notifyNewPartRequest } from './notification.service.js';
@@ -165,12 +165,12 @@ export async function handleIdle(user, messageBody, vehicleService = fetchVehicl
     console.log(`[StudioConvo] handleIdle - Valid plate detected in idle state: ${plate}`);
     console.log(`[StudioConvo] handleIdle - Processing plate immediately (no need to ask for plate)`);
     
-    const vehicleDTO = await vehicleService(plate);
+    const { found, vehicle } = await vehicleService(plate);
     
-    console.log(`[StudioConvo] handleIdle - Gov API returned - make: ${vehicleDTO.make || 'null'}`);
+    console.log(`[StudioConvo] handleIdle - Gov API returned - found: ${found}`);
     
-    // Check if vehicle was found (DTO returns null fields when not found)
-    if (!vehicleDTO.make) {
+    // Check if vehicle was found
+    if (!found) {
       console.log(`[StudioConvo] handleIdle - Plate not found in gov API: ${plate}`);
       
       const reply = getMessage(user.language || 'he', 'plateNotFoundRetry', {});
@@ -186,25 +186,25 @@ export async function handleIdle(user, messageBody, vehicleService = fetchVehicl
     }
     
     console.log(`[StudioConvo] handleIdle - Vehicle resolved successfully for plate ${plate}`);
-    console.log(`[StudioConvo] handleIdle - Vehicle: ${vehicleDTO.make} ${vehicleDTO.model}`);
+    console.log(`[StudioConvo] handleIdle - Vehicle: ${vehicle.make} ${vehicle.model}`);
     
     user.lastPlate = plate;
     user.lastVehicle = {
       plate,
-      make: vehicleDTO.make,
-      model: vehicleDTO.model,
-      year: vehicleDTO.year,
-      color: vehicleDTO.color
+      make: vehicle.make,
+      model: vehicle.model,
+      year: vehicle.year,
+      color: vehicle.color
     };
     
     // Backward compat: also update vehicles array
     user.upsertVehicle({
       plate,
-      make: vehicleDTO.make,
-      model: vehicleDTO.model,
-      year: vehicleDTO.year,
-      color: vehicleDTO.color,
-      isActiveData: false // DTO doesn't include source info
+      make: vehicle.make,
+      model: vehicle.model,
+      year: vehicle.year,
+      color: vehicle.color,
+      isActiveData: false // fetchVehicleByPlate doesn't track source yet
     });
     
     user.state = 'awaiting_part_for_new_car';
@@ -310,11 +310,11 @@ export async function handleAwaitingPlate(user, messageBody) {
   
   console.log(`[StudioConvo] handleAwaitingPlate - Valid plate extracted: ${plate}, calling gov API...`);
   
-  const vehicleResult = await fetchVehicleByPlate(plate);
+  const { found, vehicle } = await fetchVehicleByPlate(plate);
   
-  console.log(`[StudioConvo] handleAwaitingPlate - Gov API returned - found: ${vehicleResult.found}`);
+  console.log(`[StudioConvo] handleAwaitingPlate - Gov API returned - found: ${found}`);
   
-  if (!vehicleResult.found) {
+  if (!found) {
     console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: plate not found in gov API, asking user to retry`);
     console.log(`[StudioConvo] handleAwaitingPlate - plate was: ${plate}`);
     
@@ -328,25 +328,25 @@ export async function handleAwaitingPlate(user, messageBody) {
   }
   
   console.log(`[StudioConvo] handleAwaitingPlate - BRANCH: vehicle resolved successfully for plate ${plate}`);
-  console.log(`[StudioConvo] handleAwaitingPlate - Vehicle: ${vehicleResult.data.make} ${vehicleResult.data.model}`);
+  console.log(`[StudioConvo] handleAwaitingPlate - Vehicle: ${vehicle.make} ${vehicle.model}`);
   
   user.lastPlate = plate;
   user.lastVehicle = {
     plate,
-    make: vehicleResult.data.make,
-    model: vehicleResult.data.model,
-    year: vehicleResult.data.year,
-    color: vehicleResult.data.color
+    make: vehicle.make,
+    model: vehicle.model,
+    year: vehicle.year,
+    color: vehicle.color
   };
   
   // Backward compat: also update vehicles array
   user.upsertVehicle({
     plate,
-    make: vehicleResult.data.make,
-    model: vehicleResult.data.model,
-    year: vehicleResult.data.year,
-    color: vehicleResult.data.color,
-    isActiveData: vehicleResult.source === 'active'
+    make: vehicle.make,
+    model: vehicle.model,
+    year: vehicle.year,
+    color: vehicle.color,
+    isActiveData: false  // fetchVehicleByPlate doesn't track source yet
   });
   
   user.state = 'awaiting_part_for_new_car';
