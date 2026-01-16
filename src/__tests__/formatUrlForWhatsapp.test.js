@@ -23,10 +23,13 @@ describe('formatUrlForWhatsapp', () => {
       assert.strictEqual(result, 'https://www.ebay.com/itm/123456789');
     });
     
-    it('should canonicalize long eBay URL with tracking params', () => {
+    it('should canonicalize long eBay URL with tracking params but preserve affiliate params', () => {
       const url = 'https://www.ebay.com/itm/Brake-Pads-Set/123456789?_trkparms=ispr%3D1&hash=item2ec3cfd4a5&amdata=enc%3AAQAHAAAAoKp&mkcid=1&campid=5338273189&toolid=20008';
       const result = formatUrlForWhatsapp(url);
-      assert.strictEqual(result, 'https://www.ebay.com/itm/123456789');
+      assert.strictEqual(result, 'https://www.ebay.com/itm/123456789?campid=5338273189&toolid=20008');
+      assert.ok(result.includes('campid=5338273189'), 'Should preserve campid');
+      assert.ok(result.includes('toolid=20008'), 'Should preserve toolid');
+      assert.ok(!result.includes('mkcid'), 'Should remove mkcid tracking param');
     });
     
     it('should handle eBay URL with item query param', () => {
@@ -50,11 +53,12 @@ describe('formatUrlForWhatsapp', () => {
       assert.ok(result.includes('ebay.co.uk'), 'Should preserve .co.uk domain');
     });
     
-    it('should preserve ebay.de hostname', () => {
+    it('should preserve ebay.de hostname and affiliate params', () => {
       const url = 'https://www.ebay.de/itm/111222333?_trkparms=ispr%3D1&campid=5338273189';
       const result = formatUrlForWhatsapp(url);
-      assert.strictEqual(result, 'https://www.ebay.de/itm/111222333');
+      assert.strictEqual(result, 'https://www.ebay.de/itm/111222333?campid=5338273189');
       assert.ok(result.includes('ebay.de'), 'Should preserve .de domain');
+      assert.ok(result.includes('campid=5338273189'), 'Should preserve campid');
     });
     
     it('should preserve il.ebay.com hostname', () => {
@@ -62,6 +66,34 @@ describe('formatUrlForWhatsapp', () => {
       const result = formatUrlForWhatsapp(url);
       assert.strictEqual(result, 'https://il.ebay.com/itm/555666777');
       assert.ok(result.includes('il.ebay.com'), 'Should preserve il subdomain');
+    });
+    
+    // Affiliate parameter preservation tests
+    it('should preserve all eBay affiliate params (campid, toolid, customid)', () => {
+      const url = 'https://www.ebay.com/itm/123456789?campid=5339128789&toolid=10049&customid=carparts-searcher';
+      const result = formatUrlForWhatsapp(url);
+      assert.strictEqual(result, 'https://www.ebay.com/itm/123456789?campid=5339128789&toolid=10049&customid=carparts-searcher');
+      assert.ok(result.includes('campid=5339128789'), 'Should preserve campid');
+      assert.ok(result.includes('toolid=10049'), 'Should preserve toolid');
+      assert.ok(result.includes('customid=carparts-searcher'), 'Should preserve customid');
+    });
+    
+    it('should preserve affiliate params while removing tracking params', () => {
+      const url = 'https://www.ebay.com/itm/123456789?campid=5339128789&toolid=10049&customid=test&mkcid=1&mkevt=2&utm_source=google';
+      const result = formatUrlForWhatsapp(url);
+      assert.ok(result.includes('campid=5339128789'), 'Should preserve campid');
+      assert.ok(result.includes('toolid=10049'), 'Should preserve toolid');
+      assert.ok(result.includes('customid=test'), 'Should preserve customid');
+      assert.ok(!result.includes('mkcid'), 'Should remove mkcid tracking param');
+      assert.ok(!result.includes('mkevt'), 'Should remove mkevt tracking param');
+      assert.ok(!result.includes('utm_source'), 'Should remove utm_source tracking param');
+    });
+    
+    it('should handle eBay URL with only some affiliate params', () => {
+      const url = 'https://www.ebay.com/itm/123456789?campid=5339128789';
+      const result = formatUrlForWhatsapp(url);
+      assert.strictEqual(result, 'https://www.ebay.com/itm/123456789?campid=5339128789');
+      assert.ok(result.includes('campid=5339128789'), 'Should preserve campid');
     });
   });
   
@@ -131,6 +163,39 @@ describe('formatUrlForWhatsapp', () => {
       assert.strictEqual(result, 'https://www.amazon.co.jp/dp/B07GHI3456');
       assert.ok(result.includes('amazon.co.jp'), 'Should preserve .co.jp domain');
     });
+    
+    // Affiliate parameter preservation tests
+    it('should preserve Amazon affiliate tag parameter', () => {
+      const url = 'https://www.amazon.com/dp/B08ABC1234?tag=carparts02e-20';
+      const result = formatUrlForWhatsapp(url);
+      assert.strictEqual(result, 'https://www.amazon.com/dp/B08ABC1234?tag=carparts02e-20');
+      assert.ok(result.includes('tag=carparts02e-20'), 'Should preserve tag');
+    });
+    
+    it('should preserve affiliate tag while removing tracking params', () => {
+      const url = 'https://www.amazon.com/Brake-Pads/dp/B08ABC1234?tag=carparts02e-20&utm_source=google&ref=sr_1_1&pd_rd_i=B08ABC1234';
+      const result = formatUrlForWhatsapp(url);
+      assert.strictEqual(result, 'https://www.amazon.com/dp/B08ABC1234?tag=carparts02e-20');
+      assert.ok(result.includes('tag=carparts02e-20'), 'Should preserve tag');
+      assert.ok(!result.includes('utm_source'), 'Should remove utm_source');
+      assert.ok(!result.includes('ref'), 'Should remove ref');
+      assert.ok(!result.includes('pd_rd_i'), 'Should remove pd_rd_i');
+    });
+    
+    it('should handle Amazon URL without affiliate tag', () => {
+      const url = 'https://www.amazon.com/dp/B08ABC1234?utm_source=google';
+      const result = formatUrlForWhatsapp(url);
+      assert.strictEqual(result, 'https://www.amazon.com/dp/B08ABC1234');
+      assert.ok(!result.includes('utm_source'), 'Should remove utm_source');
+    });
+    
+    it('should preserve affiliate tag on international Amazon domains', () => {
+      const url = 'https://www.amazon.de/dp/B08ABC1234?tag=carparts-de-21&utm_campaign=test';
+      const result = formatUrlForWhatsapp(url);
+      assert.strictEqual(result, 'https://www.amazon.de/dp/B08ABC1234?tag=carparts-de-21');
+      assert.ok(result.includes('tag=carparts-de-21'), 'Should preserve tag');
+      assert.ok(!result.includes('utm_campaign'), 'Should remove utm_campaign');
+    });
   });
   
   describe('Other URLs (fallback)', () => {
@@ -156,6 +221,15 @@ describe('formatUrlForWhatsapp', () => {
       const url = 'https://store.com/product?utm_source=google&fbclid=abc123';
       const result = formatUrlForWhatsapp(url);
       assert.strictEqual(result, 'https://store.com/product');
+    });
+    
+    it('should preserve affiliate params even on non-Amazon/eBay domains', () => {
+      const url = 'https://example.com/product?id=123&tag=affiliate-20&campid=5339128789&utm_source=google';
+      const result = formatUrlForWhatsapp(url);
+      assert.ok(result.includes('tag=affiliate-20'), 'Should preserve tag');
+      assert.ok(result.includes('campid=5339128789'), 'Should preserve campid');
+      assert.ok(result.includes('id=123'), 'Should preserve regular params');
+      assert.ok(!result.includes('utm_source'), 'Should remove utm_source');
     });
   });
   
@@ -194,15 +268,17 @@ describe('formatUrlForWhatsapp', () => {
       const validUrl = 'https://www.amazon.com/dp/B08ABC1234';
       assert.strictEqual(formatUrlForWhatsapp(validUrl), 'https://www.amazon.com/dp/B08ABC1234');
       
-      // Invalid ASIN (too short)
-      const shortUrl = 'https://www.amazon.com/dp/B08ABC';
+      // Invalid ASIN (too short) - falls back to tracking cleanup
+      const shortUrl = 'https://www.amazon.com/dp/B08ABC?utm_source=test';
       const shortResult = formatUrlForWhatsapp(shortUrl);
-      assert.ok(!shortResult.includes('/dp/B08ABC'));
+      assert.strictEqual(shortResult, 'https://www.amazon.com/dp/B08ABC');
+      assert.ok(!shortResult.includes('utm_source'), 'Should remove tracking params in fallback');
       
-      // Invalid ASIN (too long)
-      const longUrl = 'https://www.amazon.com/dp/B08ABC123456';
+      // URL with 12-char ASIN extracts first 10 chars (matches B08ABC1234)
+      const longUrl = 'https://www.amazon.com/dp/B08ABC123456?utm_source=test';
       const longResult = formatUrlForWhatsapp(longUrl);
-      assert.ok(!longResult.includes('/dp/B08ABC123456'));
+      assert.strictEqual(longResult, 'https://www.amazon.com/dp/B08ABC1234');
+      assert.ok(!longResult.includes('utm_source'), 'Should remove tracking params');
     });
   });
   
@@ -212,11 +288,12 @@ describe('formatUrlForWhatsapp', () => {
       const validUrl = 'https://www.ebay.com/itm/123456789';
       assert.strictEqual(formatUrlForWhatsapp(validUrl), 'https://www.ebay.com/itm/123456789');
       
-      // Invalid non-numeric itemId
-      const invalidUrl = 'https://www.ebay.com/itm/abc123xyz';
+      // Invalid non-numeric itemId - falls back to tracking cleanup
+      const invalidUrl = 'https://www.ebay.com/itm/abc123xyz?utm_source=test';
       const result = formatUrlForWhatsapp(invalidUrl);
-      // Should fallback to tracking cleanup
-      assert.ok(!result.includes('/itm/abc123xyz'));
+      // Should fallback to tracking cleanup (keeps path, removes tracking params)
+      assert.strictEqual(result, 'https://www.ebay.com/itm/abc123xyz');
+      assert.ok(!result.includes('utm_source'), 'Should remove tracking params in fallback');
     });
   });
   

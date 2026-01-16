@@ -46,7 +46,7 @@ export function formatN8nResults(results, language = 'he') {
  * Format a single result item.
  * 
  * Format:
- * 🔹 Title - Price
+ * 🔹 Title 
  * URL
  * 
  * @param {Object} item - Result item from n8n

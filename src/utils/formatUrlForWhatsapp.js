@@ -10,11 +10,12 @@
  * Format a URL for WhatsApp display with host-based canonicalization.
  * 
  * Strategy:
- * - eBay: Extract itemId → https://<original-host>/itm/<itemId>
- * - Amazon: Extract ASIN → https://<original-host>/dp/<ASIN>
+ * - eBay: Extract itemId → https://<original-host>/itm/<itemId> + affiliate params
+ * - Amazon: Extract ASIN → https://<original-host>/dp/<ASIN> + affiliate tag
  * - Fallback: Remove tracking parameters only
  * 
  * Pre-Phase 3 Fix: Preserve original hostname (amazon.de, ebay.co.uk, etc.)
+ * Affiliate Fix: Preserve affiliate parameters (tag, campid, toolid, customid)
  * 
  * @param {string} url - Full URL to format
  * @returns {string} Formatted URL that remains clickable
@@ -28,19 +29,43 @@ export function formatUrlForWhatsapp(url) {
     const urlObj = new URL(url);
     const hostname = urlObj.hostname.toLowerCase();
     
-    // eBay canonicalization (preserve original host)
+    // eBay canonicalization (preserve original host + affiliate params)
     if (hostname.includes('ebay.')) {
       const itemId = extractEbayItemId(urlObj);
       if (itemId) {
-        return `${urlObj.protocol}//${urlObj.host}/itm/${itemId}`;
+        // Preserve affiliate parameters
+        const affiliateParams = new URLSearchParams();
+        const campid = urlObj.searchParams.get('campid');
+        const toolid = urlObj.searchParams.get('toolid');
+        const customid = urlObj.searchParams.get('customid');
+        
+        if (campid) affiliateParams.append('campid', campid);
+        if (toolid) affiliateParams.append('toolid', toolid);
+        if (customid) affiliateParams.append('customid', customid);
+        
+        let cleanUrl = `${urlObj.protocol}//${urlObj.host}/itm/${itemId}`;
+        const paramsString = affiliateParams.toString();
+        if (paramsString) {
+          cleanUrl += `?${paramsString}`;
+        }
+        
+        return cleanUrl;
       }
     }
     
-    // Amazon canonicalization (preserve original host)
+    // Amazon canonicalization (preserve original host + affiliate tag)
     if (hostname.includes('amazon.')) {
       const asin = extractAmazonAsin(urlObj);
       if (asin) {
-        return `${urlObj.protocol}//${urlObj.host}/dp/${asin}`;
+        // Preserve affiliate tag
+        const tag = urlObj.searchParams.get('tag');
+        
+        let cleanUrl = `${urlObj.protocol}//${urlObj.host}/dp/${asin}`;
+        if (tag) {
+          cleanUrl += `?tag=${encodeURIComponent(tag)}`;
+        }
+        
+        return cleanUrl;
       }
     }
     
@@ -120,20 +145,24 @@ function extractAmazonAsin(urlObj) {
 /**
  * Clean tracking parameters from URL.
  * 
+ * Note: Affiliate parameters (tag, campid, toolid, customid) are NOT removed here.
+ * They are preserved in the Amazon/eBay canonicalization paths above.
+ * 
  * @param {URL} urlObj - Parsed URL object
  * @returns {string} Clean URL
  */
 function cleanTrackingParams(urlObj) {
   // Tracking/marketing parameters to remove
+  // Note: campid, toolid, customid, tag are affiliate params (NOT tracking) - preserved above
   const trackingParams = new Set([
     'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
-    'mkcid', 'mkevt', 'mkrid', 'campid', 'toolid', 'customid',
+    'mkcid', 'mkevt', 'mkrid',
     'gclid', 'fbclid', 'msclkid',
     '_encoding', 'pd_rd_i', 'pd_rd_r', 'pd_rd_w', 'pd_rd_wg',
     'ref', 'ref_', 'referrer',
   ]);
   
-  // Keep only non-tracking parameters
+  // Keep only non-tracking parameters (including affiliate params)
   const cleanParams = new URLSearchParams();
   
   for (const [key, value] of urlObj.searchParams.entries()) {
