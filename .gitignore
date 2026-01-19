@@ -41,6 +41,7 @@ temp/
 
 # Internal documentation (drafts, summaries, investigations)
 docs/
+documentation/
 
 # Reports output (not src/reports/)
 /reports/
