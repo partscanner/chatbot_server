@@ -89,7 +89,7 @@ describe('vehicle.service.js', () => {
       });
       
       // Dynamically import the service (to use mocked fetch)
-      const { fetchVehicleByPlate } = await import('../services/vehicle.service.js');
+      const { getVehicleInfo: fetchVehicleByPlate } = await import('../services/vehicle.service.js');
       
       const result = await fetchVehicleByPlate('1234567');
       
@@ -146,7 +146,7 @@ describe('vehicle.service.js', () => {
         }
       });
       
-      const { fetchVehicleByPlate } = await import('../services/vehicle.service.js');
+      const { getVehicleInfo: fetchVehicleByPlate } = await import('../services/vehicle.service.js');
       
       const result = await fetchVehicleByPlate('8888888');
       
@@ -195,7 +195,7 @@ describe('vehicle.service.js', () => {
         }
       });
       
-      const { fetchVehicleByPlate } = await import('../services/vehicle.service.js');
+      const { getVehicleInfo: fetchVehicleByPlate } = await import('../services/vehicle.service.js');
       
       const result = await fetchVehicleByPlate('9999999');
       
@@ -242,7 +242,7 @@ describe('vehicle.service.js', () => {
         }
       });
       
-      const { fetchVehicleByPlate } = await import('../services/vehicle.service.js');
+      const { getVehicleInfo: fetchVehicleByPlate } = await import('../services/vehicle.service.js');
       
       const result = await fetchVehicleByPlate('7777777');
       
@@ -264,7 +264,7 @@ describe('vehicle.service.js', () => {
         error: new Error('Network error')
       });
       
-      const { fetchVehicleByPlate } = await import('../services/vehicle.service.js');
+      const { getVehicleInfo: fetchVehicleByPlate } = await import('../services/vehicle.service.js');
       
       const result = await fetchVehicleByPlate('6666666');
       
@@ -301,7 +301,7 @@ describe('vehicle.service.js', () => {
         }
       });
       
-      const { fetchVehicleByPlate } = await import('../services/vehicle.service.js');
+      const { getVehicleInfo: fetchVehicleByPlate } = await import('../services/vehicle.service.js');
       
       const result = await fetchVehicleByPlate('5555555');
       
@@ -325,7 +325,7 @@ describe('vehicle.service.js', () => {
         data: {}
       });
       
-      const { fetchVehicleByPlate } = await import('../services/vehicle.service.js');
+      const { getVehicleInfo: fetchVehicleByPlate } = await import('../services/vehicle.service.js');
       
       const result = await fetchVehicleByPlate('4444444');
       

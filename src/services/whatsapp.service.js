@@ -65,26 +65,12 @@ export async function sendWelcomeMessage(recipientPhone, language = 'he') {
   return sendTextMessage(recipientPhone, 'welcome', {}, language);
 }
 
-/**
- * Sends a vehicle choice message with interactive buttons.
- * Used for returning users with saved vehicles.
- * 
- * @param {object} params
- * @param {string} params.to - Recipient phone number
- * @param {string} params.lang - Language code (he/en)
- * @param {string} params.detailsBlock - Formatted vehicle details
- * @returns {Promise<{success: boolean, messageId?: string, data?: object, error?: string}>}
- */
 export async function sendVehicleChoiceMessage({ to, lang = 'he', detailsBlock }) {
   try {
-    // Resolve body text using i18n
     const bodyText = getMessage(lang, 'reuseVehicleQuestion', { detailsBlock });
-    
-    // Resolve button titles using i18n
     const buttonUseSameTitle = getMessage(lang, 'reuseVehicleButtonUseSame', {});
     const buttonChangeTitle = getMessage(lang, 'reuseVehicleButtonChange', {});
     
-    // Build Cloud API payload for interactive buttons
     const payload = {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
@@ -145,7 +131,7 @@ export async function sendVehicleChoiceMessage({ to, lang = 'he', detailsBlock }
       success: true,
       messageId: responseData.messages?.[0]?.id,
       data: responseData,
-      bodyText // Return body text for message persistence
+      bodyText
     };
 
   } catch (error) {
@@ -189,4 +175,3 @@ export async function markMessageAsRead(messageId) {
     console.warn('⚠️  Error marking message as read:', error.message);
   }
 }
-

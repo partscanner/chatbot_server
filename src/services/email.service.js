@@ -1,19 +1,8 @@
 import nodemailer from 'nodemailer';
 import config from '../config/env.js';
 
-/**
- * Email Service
- * 
- * Handles internal email notifications using nodemailer.
- * This is for internal use only (team notifications).
- */
-
 let transporter = null;
 
-/**
- * Gets or creates a nodemailer transporter instance.
- * Uses SMTP configuration from env.js.
- */
 function getTransporter() {
   if (!transporter) {
     const smtpConfig = {
@@ -22,7 +11,6 @@ function getTransporter() {
       secure: config.smtp.secure
     };
 
-    // Add auth if credentials are provided
     if (config.smtp.user && config.smtp.pass) {
       smtpConfig.auth = {
         user: config.smtp.user,
@@ -38,16 +26,6 @@ function getTransporter() {
   return transporter;
 }
 
-/**
- * Sends an internal email.
- * 
- * @param {object} params
- * @param {string} params.to - Recipient email address
- * @param {string} params.subject - Email subject
- * @param {string} params.text - Plain text body
- * @param {string} [params.html] - HTML body (optional)
- * @returns {Promise<{success: boolean, error?: string, messageId?: string}>}
- */
 export async function sendInternalEmail({ to, subject, text, html }) {
   try {
     console.log(`📧 [EmailService] Attempting to send email...`);
@@ -60,8 +38,7 @@ export async function sendInternalEmail({ to, subject, text, html }) {
 
     const transport = getTransporter();
 
-    // Use SMTP_USER as from address if NOTIFY_EMAIL_FROM matches or for Gmail
-    // This prevents sender mismatch errors
+    // Gmail: use SMTP_USER as from address to prevent sender mismatch errors
     const fromAddress = config.smtp.host?.includes('gmail') && config.smtp.user
       ? config.smtp.user
       : config.notifications.emailFrom;
@@ -98,7 +75,6 @@ export async function sendInternalEmail({ to, subject, text, html }) {
     console.error(`   From: ${config.notifications.emailFrom}`);
     console.error(`   SMTP Host: ${config.smtp.host}:${config.smtp.port}`);
 
-    // Log more details in development
     if (config.nodeEnv === 'development') {
       console.error(`   Full Error Details:`, error);
     }
@@ -111,11 +87,6 @@ export async function sendInternalEmail({ to, subject, text, html }) {
   }
 }
 
-/**
- * Verifies SMTP connection (useful for startup checks).
- * 
- * @returns {Promise<boolean>}
- */
 export async function verifyEmailConnection() {
   try {
     const transport = getTransporter();
@@ -132,4 +103,3 @@ export default {
   sendInternalEmail,
   verifyEmailConnection
 };
-

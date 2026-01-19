@@ -299,6 +299,15 @@ const studioWebhookSecret = optionalEnvVar(
   null
 );
 
+// ─── Phase 2: Panel Base URL (for panel-first auto-links) ───
+// CRITICAL: Never default to localhost - it will be sent to customers!
+// If not configured, panel URLs will be omitted from messages (which is safe).
+const panelBaseUrl = optionalEnvVar(
+  'PANEL_BASE_URL_DEV',
+  'PANEL_BASE_URL_PROD',
+  null  // No default - must be explicitly configured
+);
+
 // ─── Optional: CORS ───
 const allowedOriginsRaw = optionalEnvVar(
   'ALLOWED_ORIGINS_DEV',
@@ -511,6 +520,137 @@ const i18nMaxFallbackRate = process.env.I18N_MAX_FALLBACK_RATE || '0.40';
 const i18nProviderMaxCalls = process.env.I18N_PROVIDER_MAX_CALLS || '200';
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Phase 0: Redis Configuration (for Queue + Worker Infrastructure)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const redisUrl = getEnvVar('REDIS_URL_DEV', 'REDIS_URL_PROD');
+
+// Auto-Links Async Feature Flag
+// DEV: enabled by default unless explicitly set to 'false'
+// PROD: disabled by default unless explicitly set to 'true'
+const autoLinksAsyncEnabledRaw = getEnvVar(
+  'AUTO_LINKS_ASYNC_ENABLED_DEV',
+  'AUTO_LINKS_ASYNC_ENABLED_PROD'
+);
+
+const autoLinksAsyncEnabled = autoLinksAsyncEnabledRaw !== undefined
+  ? autoLinksAsyncEnabledRaw === 'true'
+  : isDev; // Default: true in dev, false in prod
+
+// Validate Redis URL if auto-links async is enabled
+if (autoLinksAsyncEnabled && !redisUrl) {
+  fatalError('Redis configuration missing for async auto-links', [
+    `AUTO_LINKS_ASYNC_ENABLED_${isProd ? 'PROD' : 'DEV'}=true requires Redis`,
+    `Set REDIS_URL_${isProd ? 'PROD' : 'DEV'} in .env`,
+    '',
+    'Example:',
+    '  Development: REDIS_URL_DEV=redis://localhost:6379',
+    '  Production:  REDIS_URL_PROD=redis://your-redis-host:6379',
+    '',
+    'Or disable async auto-links:',
+    `  AUTO_LINKS_ASYNC_ENABLED_${isProd ? 'PROD' : 'DEV'}=false`,
+  ]);
+}
+
+// Phase 2: Validate panel URL for production if async enabled
+if (autoLinksAsyncEnabled && isProd && !panelBaseUrl) {
+  fatalError('Panel configuration missing for async auto-links in production', [
+    'AUTO_LINKS_ASYNC_ENABLED_PROD=true requires PANEL_BASE_URL_PROD',
+    'Set PANEL_BASE_URL_PROD in .env',
+    '',
+    'Example:',
+    '  PANEL_BASE_URL_PROD=https://panel.partscanner.co.il',
+    '',
+    'Or disable async auto-links:',
+    '  AUTO_LINKS_ASYNC_ENABLED_PROD=false',
+  ]);
+}
+
+// Redis connection options
+const redisMaxRetriesPerRequest = parseInt(
+  process.env.REDIS_MAX_RETRIES_PER_REQUEST || '3',
+  10
+);
+const redisConnectTimeout = parseInt(
+  process.env.REDIS_CONNECT_TIMEOUT_MS || '10000',
+  10
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 1: n8n Pre-Handoff Integration Configuration
+// ─────────────────────────────────────────────────────────────────────────────
+
+const n8nEnabledDev = process.env.N8N_ENABLED_DEV === 'true';
+const n8nEnabledProd = process.env.N8N_ENABLED_PROD === 'true';
+const n8nEnabled = isProd ? n8nEnabledProd : n8nEnabledDev;
+
+let n8nConfig = null;
+
+if (n8nEnabled) {
+  const n8nWebhookUrl = isProd
+    ? process.env.N8N_WEBHOOK_URL_PROD
+    : process.env.N8N_WEBHOOK_URL_DEV;
+  
+  const n8nAuthToken = isProd
+    ? process.env.N8N_AUTH_TOKEN_PROD
+    : process.env.N8N_AUTH_TOKEN_DEV;
+  
+  // Validate required webhook URL
+  if (!n8nWebhookUrl) {
+    // Fail fast in BOTH DEV and PROD if enabled but URL missing
+    // Rationale: Configuration errors should be caught immediately, not lead to silent failures
+    fatalError('n8n configuration incomplete', [
+      `N8N_ENABLED_${isProd ? 'PROD' : 'DEV'}=true, but webhook URL is missing`,
+      `Set N8N_WEBHOOK_URL_${isProd ? 'PROD' : 'DEV'} in .env`,
+      '',
+      'If you want to disable n8n, set N8N_ENABLED_' + (isProd ? 'PROD' : 'DEV') + '=false'
+    ]);
+  }
+  
+  // Validate webhook URL is NOT using test mode in deployed environments
+  // Test mode (/webhook-test/) requires "Listen for test event" in n8n UI and returns 404 otherwise
+  const isTestWebhook = n8nWebhookUrl.includes('/webhook-test');
+  const allowTestWebhook = process.env.N8N_USE_TEST_WEBHOOK === 'true';
+  
+  if (isTestWebhook && !allowTestWebhook) {
+    fatalError('n8n test webhook not allowed in deployed environment', [
+      `Webhook URL contains '/webhook-test/' (test mode): ${n8nWebhookUrl}`,
+      '',
+      'This will cause 404 errors: "The requested webhook is not registered" (In test mode...)',
+      '',
+      'SOLUTION 1 (Recommended): Use active production webhook',
+      `  Set N8N_WEBHOOK_URL_${isProd ? 'PROD' : 'DEV'}=https://partscanneril.app.n8n.cloud/webhook/parts-search-dev`,
+      '  (Use /webhook/, not /webhook-test/)',
+      '',
+      'SOLUTION 2 (Local testing only): Explicitly allow test webhook',
+      '  Set N8N_USE_TEST_WEBHOOK=true in .env',
+      '  WARNING: Requires "Listen for test event" to be active in n8n UI',
+    ]);
+  }
+  
+  n8nConfig = {
+    webhookUrl: n8nWebhookUrl,
+    authToken: n8nAuthToken || null,
+    timeoutMs: parseInt(process.env.N8N_TIMEOUT_MS || '15000', 10),
+    retryCount: parseInt(process.env.N8N_RETRY_COUNT || '1', 10),
+    retryDelayMs: parseInt(process.env.N8N_RETRY_DELAY_MS || '2000', 10),
+  };
+  
+  console.log(`[N8N] ✅ n8n integration ENABLED for ${appEnv}`);
+  console.log(`[N8N]    Webhook URL: ${n8nWebhookUrl}`);
+  console.log(`[N8N]    URL Type: ${isTestWebhook ? '⚠️  TEST MODE (requires "Listen for test event")' : '✅ ACTIVE /webhook/'}`);
+  if (isTestWebhook) {
+    console.log(`[N8N]    ⚠️  Test webhook explicitly allowed by N8N_USE_TEST_WEBHOOK=true`);
+  }
+  console.log(`[N8N]    Auth: ${n8nAuthToken ? '***configured***' : 'none'}`);
+  console.log(`[N8N]    Timeout: ${n8nConfig.timeoutMs}ms`);
+  console.log(`[N8N]    Retries: ${n8nConfig.retryCount}`);
+} else {
+  console.log(`[N8N] ⚠️  n8n integration DISABLED for ${appEnv}`);
+  console.log(`[N8N]    To enable, set N8N_ENABLED_${isProd ? 'PROD' : 'DEV'}=true`);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Export Configuration Object
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -557,11 +697,14 @@ const config = {
   // Government API
   govApi: {
     baseUrl: govApiBaseUrl,
-    resourceId: govResourceId,
-    resourceIdInactiveWithData: govResourceIdInactiveWithData,
+    resourceId: govResourceId,                      // Legacy property name
+    activeResourceId: govResourceId,                // Alias for vehicle.service.js
+    resourceIdInactiveWithData: govResourceIdInactiveWithData,  // Legacy property name
+    inactiveResourceId: govResourceIdInactiveWithData,  // Alias for vehicle.service.js
     timeoutMs: govApiTimeoutMs,
     retries: govApiRetries,
-    baseDelayMs: govApiBaseDelayMs,
+    baseDelayMs: govApiBaseDelayMs,                 // Legacy property name
+    retryDelay: govApiBaseDelayMs,                  // Alias for vehicle.service.js
     enabled: govApiEnabled,
   },
 
@@ -639,6 +782,26 @@ const config = {
     maxFallbackRate: i18nMaxFallbackRate,
     providerMaxCalls: i18nProviderMaxCalls,
   },
+
+  // Phase 1: n8n Pre-Handoff Integration
+  n8n: n8nConfig,
+
+  // Phase 0: Redis Configuration
+  redis: {
+    url: redisUrl,
+    maxRetriesPerRequest: redisMaxRetriesPerRequest,
+    connectTimeout: redisConnectTimeout,
+  },
+
+  // Phase 0: Auto-Links Async Feature Flag
+  autoLinks: {
+    asyncEnabled: autoLinksAsyncEnabled,
+  },
+
+  // Phase 2: Panel Base URL
+  panel: {
+    baseUrl: panelBaseUrl,
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -665,6 +828,14 @@ export function logBootBanner() {
   if (config.apiBasePath) {
     console.log(`║  BasePath:   ${config.apiBasePath.padEnd(52)}║`);
   }
+  if (config.autoLinks.asyncEnabled) {
+    console.log(`║  Redis:      ${(config.redis.url ? '✅ Connected' : '(not configured)').padEnd(52)}║`);
+    console.log(`║  AsyncLinks: ${('ENABLED').padEnd(52)}║`);
+  }
+  // Gov API status
+  const govApiStatus = config.govApi.activeResourceId ? '✅ Active' : '❌ Missing';
+  const govApiInactive = config.govApi.inactiveResourceId ? ' + Inactive fallback' : '';
+  console.log(`║  Gov API:    ${(govApiStatus + govApiInactive).padEnd(52)}║`);
   console.log('╚══════════════════════════════════════════════════════════════════╝');
   console.log('');
 }
@@ -736,6 +907,8 @@ export function getRedactedSummary() {
     govApi: {
       enabled: config.govApi.enabled,
       baseUrl: config.govApi.baseUrl,
+      activeResourceId: config.govApi.activeResourceId ? '✅ set' : '❌ missing',
+      inactiveResourceId: config.govApi.inactiveResourceId ? '✅ set (fallback enabled)' : 'ℹ️  not set',
     },
     smtp: {
       host: config.smtp.host || '(not configured)',

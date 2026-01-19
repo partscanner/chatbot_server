@@ -229,16 +229,16 @@ async function handleAwaitingPlateState(session, user, text, from, messenger = d
   
   await sendAndSaveMessage(session, from, 'checkingVehicle', {}, session.language, messenger);
   
-  const vehicleResult = await fetchVehicleByPlate(validation.normalized);
+  const { found, vehicle } = await fetchVehicleByPlate(validation.normalized);
   
   console.log(`🚗 Vehicle lookup result`, { 
     userId: user._id, 
     sessionId: session._id, 
-    found: vehicleResult.found, 
+    found: found, 
     plate: validation.normalized 
   });
   
-  if (!vehicleResult.found) {
+  if (!found) {
     console.log(`❌ Vehicle not found in government database: ${validation.normalized}`);
     await sendAndSaveMessage(session, from, 'vehicleNotFound', {}, session.language, messenger);
     
@@ -249,23 +249,23 @@ async function handleAwaitingPlateState(session, user, text, from, messenger = d
     };
   }
   
-  console.log(`✅ Vehicle found: ${vehicleResult.data.make} ${vehicleResult.data.model}`);
+  console.log(`✅ Vehicle found: ${vehicle.make} ${vehicle.model}`);
   
   session.licensePlate = validation.normalized;
-  session.vehicleMake = vehicleResult.data.make || null;
-  session.vehicleModel = vehicleResult.data.model || null;
-  session.vehicleYear = vehicleResult.data.year || null;
-  session.vehicleColor = vehicleResult.data.color || null;
+  session.vehicleMake = vehicle.make || null;
+  session.vehicleModel = vehicle.model || null;
+  session.vehicleYear = vehicle.year || null;
+  session.vehicleColor = vehicle.color || null;
   session.state = STATE_AWAITING_PART;
   
   // Save vehicle to user's vehicles array
   user.upsertVehicle({
     plate: validation.normalized,
-    make: vehicleResult.data.make,
-    model: vehicleResult.data.model,
-    year: vehicleResult.data.year,
-    color: vehicleResult.data.color,
-    isActiveData: vehicleResult.source === 'active'
+    make: vehicle.make,
+    model: vehicle.model,
+    year: vehicle.year,
+    color: vehicle.color,
+    isActiveData: false  // fetchVehicleByPlate doesn't track source yet
   });
   
   await user.save();
@@ -289,7 +289,7 @@ async function handleAwaitingPlateState(session, user, text, from, messenger = d
     stateChanged: true,
     action: 'vehicle_found',
     plate: validation.normalized,
-    vehicleData: vehicleResult.data
+    vehicleData: vehicle
   };
 }
 

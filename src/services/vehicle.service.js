@@ -1,43 +1,18 @@
-/**
- * Vehicle Service - Israeli Government API Integration
- * 
- * Queries vehicle information from data.gov.il using license plate numbers.
- * Matches the exact implementation from the working GOV API project.
- * 
- * Key behaviors:
- * - Uses 'filters' parameter (not 'q') with plate as number
- * - Tries active dataset first, then inactive dataset if configured
- * - Implements retry logic with exponential backoff
- * - Returns standardized VehicleDTO with normalized make/model
- */
+// Uses 'filters' parameter with plate as numeric value (Gov API requirement)
 
 import config from '../config/env.js';
 import { normalizeMakeModel } from '../utils/normalizeMakeModel.js';
 
 const PLATE_FIELD_NAME = 'mispar_rechev';
 
-/**
- * Builds the GOV API URL with correct query parameters.
- * CRITICAL: Uses 'filters' (not 'q') and plate as number (not string).
- * 
- * @param {string} resourceId - Dataset resource ID
- * @param {string} plate - Normalized plate (7-8 digits)
- * @returns {string} Complete API URL
- */
 function buildApiUrl(resourceId, plate) {
   const baseUrl = config.govApi.baseUrl;
-  
-  // Sanitize: remove non-digits and convert to number
-  // This matches the working implementation exactly
   const sanitizedNumber = Number(String(plate).replace(/\D/g, ''));
   
-  // Build filters object and JSON-encode it
-  // CRITICAL: mispar_rechev must be a number, not a string
   const filters = JSON.stringify({
     [PLATE_FIELD_NAME]: sanitizedNumber
   });
   
-  // Build query parameters
   const queryParams = new URLSearchParams({
     resource_id: resourceId,
     filters: filters,
@@ -47,19 +22,11 @@ function buildApiUrl(resourceId, plate) {
   return `${baseUrl}?${queryParams.toString()}`;
 }
 
-/**
- * Maps raw GOV API record to standardized VehicleDTO.
- * Uses normalizeMakeModel to extract and normalize manufacturer/model.
- * 
- * @param {Object} record - Raw GOV API record
- * @param {string} requestedPlate - Original requested plate number
- * @returns {Object} VehicleDTO
- */
 function mapToVehicleDTO(record, requestedPlate) {
   if (!record) {
     return {
       licenseNumber: requestedPlate,
-      make: null,  // Using 'make' for backward compatibility
+      make: null,
       model: null,
       year: null,
       color: null,
@@ -68,205 +35,149 @@ function mapToVehicleDTO(record, requestedPlate) {
     };
   }
 
-  // Extract and normalize manufacturer and model
   const { make, model } = normalizeMakeModel({
     tozeret_nm: record.tozeret_nm || record.shem_tozeret,
     kinuy_mishari: record.kinuy_mishari
   });
 
-  // Convert year from string to number
   const year = record.shnat_yitzur 
     ? parseInt(record.shnat_yitzur, 10) || null 
     : null;
 
   return {
-    licenseNumber: record[PLATE_FIELD_NAME] || requestedPlate,
-    make: make,  // Using 'make' for backward compatibility with conversation service
-    model: model,
-    year: year,
+    licenseNumber: requestedPlate,
+    make,
+    model,
+    year,
     color: record.tzeva_rechev || null,
     vin: record.misgeret || null,
     engine: record.degem_manoa || null
   };
 }
 
-/**
- * Calls the GOV API with retry logic and exponential backoff.
- * 
- * @param {string} resourceId - Dataset resource ID
- * @param {string} plate - Normalized plate number
- * @param {number} attempt - Current attempt number (for retry logic)
- * @returns {Promise<{success: boolean, records: Array}>}
- */
-async function callGovernmentApiWithRetry(resourceId, plate, attempt = 0) {
-  try {
-    const url = buildApiUrl(resourceId, plate);
-    
-    console.log(`[GovApi] ========================================`);
-    console.log(`[GovApi] Calling Government API for plate: ${plate}`);
-    console.log(`[GovApi] Resource ID: ${resourceId.substring(0, 8)}...`);
-    console.log(`[GovApi] URL: ${url}`);
-    console.log(`[GovApi] Attempt: ${attempt + 1}`);
+async function fetchFromDataset(resourceId, plate, retries = 2, delay = 300) {
+  const url = buildApiUrl(resourceId, plate);
+  let lastError = null;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), config.govApi.timeoutMs);
-
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'ChatBot-PartScanner/1.0'
-      },
-      signal: controller.signal
-    });
-
-    clearTimeout(timeoutId);
-
-    console.log(`[GovApi] Response status: ${response.status} ${response.statusText}`);
-    console.log(`[GovApi] Response ok: ${response.ok}`);
-
-    if (!response.ok) {
-      console.error(`[GovApi] ❌ Non-OK status: ${response.status}`);
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    
-    // Log response body (truncated if too large)
-    const bodyJson = JSON.stringify(data, null, 2);
-    const truncatedBody = bodyJson.length > 1000 ? bodyJson.substring(0, 1000) + '...[TRUNCATED]' : bodyJson;
-    console.log(`[GovApi] Response body: ${truncatedBody}`);
-
-    if (data.success === false) {
-      console.warn(`[GovApi] ⚠️  Government API returned success=false for plate ${plate}`);
-      return { success: false, records: [] };
-    }
-
-    const records = data.result?.records || [];
-    console.log(`[GovApi] ✅ Found ${records.length} record(s) for plate ${plate}`);
-    console.log(`[GovApi] ========================================`);
-
-    return { success: true, records };
-
-  } catch (error) {
-    const isTimeout = error.name === 'AbortError';
-    const isNetworkError = error.message.includes('fetch') || error.code === 'ECONNREFUSED';
-    
-    // Determine if we should retry
-    const shouldRetry = (isTimeout || isNetworkError) && attempt < config.govApi.retries;
-    
-    if (shouldRetry) {
-      // Exponential backoff: delay = baseDelay * (2 ^ attempt)
-      const delayMs = config.govApi.baseDelayMs * Math.pow(2, attempt);
-      console.warn(`⚠️  [VehicleService] Retry ${attempt + 1}/${config.govApi.retries} after ${delayMs}ms for plate ${plate}`);
+  for (let attempt = 1; attempt <= retries + 1; attempt++) {
+    try {
+      console.log(`🚗 [GovAPI] Attempt ${attempt}/${retries + 1} - Dataset: ${resourceId}, Plate: ${plate}`);
       
-      await new Promise(resolve => setTimeout(resolve, delayMs));
-      return callGovernmentApiWithRetry(resourceId, plate, attempt + 1);
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'User-Agent': 'PartScannerBot/1.0'
+        },
+        timeout: 8000
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      
+      if (data.success === false) {
+        console.warn(`⚠️  [GovAPI] API returned success=false for plate ${plate}`);
+        console.warn(`⚠️  [GovAPI] Error: ${JSON.stringify(data.error)}`);
+        return null;
+      }
+
+      if (data.result && data.result.records && data.result.records.length > 0) {
+        console.log(`✅ [GovAPI] Found vehicle: ${plate}`);
+        return data.result.records[0];
+      }
+
+      console.log(`📭 [GovAPI] No records found for plate ${plate} in dataset ${resourceId}`);
+      return null;
+
+    } catch (error) {
+      lastError = error;
+      console.error(`❌ [GovAPI] Attempt ${attempt} failed: ${error.message}`);
+      
+      if (attempt <= retries) {
+        const waitTime = delay * Math.pow(2, attempt - 1);
+        console.log(`⏳ [GovAPI] Waiting ${waitTime}ms before retry...`);
+        await new Promise(resolve => setTimeout(resolve, waitTime));
+      }
     }
-    
-    // Log error details
-    if (isTimeout) {
-      console.error(`❌ [VehicleService] Timeout after ${config.govApi.timeoutMs}ms (resource: ${resourceId.substring(0, 8)}..., plate: ${plate})`);
-    } else {
-      console.error(`❌ [VehicleService] Error calling government API (resource: ${resourceId.substring(0, 8)}..., plate: ${plate}): ${error.message}`);
-    }
-    
-    return { success: false, records: [], error: error.message };
   }
+
+  console.error(`❌ [GovAPI] All attempts failed for plate ${plate}. Last error: ${lastError?.message}`);
+  throw lastError || new Error('Unknown error during vehicle fetch');
 }
 
 /**
- * Fetches vehicle information from Israeli government API.
- * Tries active dataset first, then fallback to inactive dataset if configured.
+ * Fetch vehicle by plate with stable return shape
  * 
- * This matches the exact behavior from the working GOV API implementation.
- * 
- * @param {string} plate - Normalized plate (7-8 digits, no spaces/dashes)
- * @returns {Promise<{found: boolean, source: string|null, data: Object, normalizedPlate: string}>}
+ * @param {string} plate - License plate number (7-8 digits)
+ * @returns {Promise<{found: boolean, vehicle: VehicleDTO|null}>}
+ * - found: true if vehicle exists in gov database
+ * - vehicle: VehicleDTO with vehicle data (or null if not found)
  */
 export async function fetchVehicleByPlate(plate) {
+  if (!plate || String(plate).trim().length < 6) {
+    throw new Error('Invalid license plate: must be at least 6 digits');
+  }
+
+  const cleanPlate = String(plate).trim();
+
   try {
-    // Normalize plate: strip non-digits
-    const normalizedPlate = String(plate).replace(/\D/g, '');
+    console.log(`🚗 [GovAPI] Fetching vehicle info for plate: ${cleanPlate}`);
     
-    console.log(`🚗 [VehicleService] Looking up vehicle for plate ${normalizedPlate} in ACTIVE dataset`);
+    let record = await fetchFromDataset(
+      config.govApi.activeResourceId,
+      cleanPlate,
+      config.govApi.retries,
+      config.govApi.retryDelay
+    );
 
-    // Try active dataset first
-    let result = await callGovernmentApiWithRetry(config.govApi.resourceId, normalizedPlate);
-    let source = null;
-
-    // Check if found in active dataset
-    if (result.success && result.records.length > 0) {
-      source = 'active';
-      console.log(`✅ [VehicleService] Vehicle found in ACTIVE dataset for plate ${normalizedPlate}`);
-    } 
-    // Fallback to inactive dataset if configured
-    else if (config.govApi.resourceIdInactiveWithData) {
-      console.log(`⚠️  [VehicleService] No vehicle found in ACTIVE dataset, trying INACTIVE_WITH_DATA for plate ${normalizedPlate}`);
-      result = await callGovernmentApiWithRetry(config.govApi.resourceIdInactiveWithData, normalizedPlate);
-      
-      if (result.success && result.records.length > 0) {
-        source = 'inactive';
-        console.log(`✅ [VehicleService] Vehicle found in INACTIVE_WITH_DATA dataset for plate ${normalizedPlate}`);
-      }
+    if (!record && config.govApi.inactiveResourceId) {
+      console.log(`🔄 [GovAPI] Plate ${cleanPlate} not found in active dataset, trying inactive...`);
+      record = await fetchFromDataset(
+        config.govApi.inactiveResourceId,
+        cleanPlate,
+        config.govApi.retries,
+        config.govApi.retryDelay
+      );
     }
 
-    // Handle not found case
-    if (!result.success || result.records.length === 0) {
-      console.log(`❌ [VehicleService] Vehicle not found in any dataset for plate: ${normalizedPlate}`);
+    const vehicleDTO = mapToVehicleDTO(record, cleanPlate);
+
+    if (!record) {
+      console.log(`📭 [GovAPI] No vehicle found for plate ${cleanPlate} in any dataset`);
       return {
         found: false,
-        source: null,
-        normalizedPlate,
-        data: {
-          licenseNumber: normalizedPlate,
-          make: null,
-          model: null,
-          year: null,
-          color: null,
-          vin: null,
-          engine: null
-        },
-        error: result.error || null
+        vehicle: vehicleDTO  // DTO with null fields
       };
     }
 
-    // Map to DTO
-    const record = result.records[0];
-    const vehicleData = mapToVehicleDTO(record, normalizedPlate);
-
-    console.log(`✅ [VehicleService] Vehicle lookup complete: ${vehicleData.make} ${vehicleData.model} (${vehicleData.year}) from ${source.toUpperCase()} dataset`);
-
+    console.log(`✅ [GovAPI] Vehicle found: ${vehicleDTO.make} ${vehicleDTO.model}`);
     return {
       found: true,
-      source,
-      normalizedPlate,
-      data: vehicleData
+      vehicle: vehicleDTO
     };
 
   } catch (error) {
-    console.error(`❌ [VehicleService] Error in fetchVehicleByPlate for plate ${plate}:`, error.message);
-    
-    const normalizedPlate = String(plate).replace(/\D/g, '');
-    
-    return {
-      found: false,
-      source: null,
-      normalizedPlate,
-      data: {
-        licenseNumber: normalizedPlate,
-        make: null,
-        model: null,
-        year: null,
-        color: null,
-        vin: null,
-        engine: null
-      },
-      error: error.message
-    };
+    console.error(`❌ [GovAPI] Failed to fetch vehicle info for plate ${cleanPlate}:`, error.message);
+    throw error;
   }
 }
 
+/**
+ * Get vehicle info (backward compatibility wrapper)
+ * 
+ * @deprecated Use fetchVehicleByPlate for new code (returns stable shape with found flag)
+ * @param {string} plate - License plate number
+ * @returns {Promise<VehicleDTO>} Vehicle DTO (with null fields if not found)
+ */
+export async function getVehicleInfo(plate) {
+  const { vehicle } = await fetchVehicleByPlate(plate);
+  return vehicle;
+}
+
 export default {
+  getVehicleInfo,
   fetchVehicleByPlate
 };

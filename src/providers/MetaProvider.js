@@ -1,18 +1,5 @@
-/**
- * MetaProvider - Meta WhatsApp Cloud API Implementation
- *
- * This provider implements the MessagingProvider interface for Meta's WhatsApp Cloud API (Graph API).
- * It wraps the existing Meta-specific logic that was previously spread across:
- * - src/services/whatsapp.service.js (message sending)
- * - src/utils/webhookParser.js (webhook parsing)
- * - src/controllers/whatsapp.controller.js (webhook verification)
- *
- * This provider maintains 100% backward compatibility with existing Meta behavior.
- *
- * Configuration is loaded from runtimeEnv.js based on APP_ENV:
- * - APP_ENV=development → uses WHATSAPP_*_DEV variables
- * - APP_ENV=production → uses WHATSAPP_*_PROD variables
- */
+// Meta WhatsApp Cloud API Provider
+// Supports interactive buttons and read receipts
 
 import { MessagingProvider } from './MessagingProvider.js';
 import config, { logMessagingSend, redactPhone } from '../config/runtimeEnv.js';
@@ -27,7 +14,6 @@ export class MetaProvider extends MessagingProvider {
   constructor() {
     super();
 
-    // Validate required configuration (already validated in runtimeEnv, but be explicit)
     if (config.messagingProvider === 'meta') {
       if (!config.whatsapp.phoneNumberId) {
         throw new Error(
@@ -52,24 +38,15 @@ export class MetaProvider extends MessagingProvider {
     console.log(`[MetaProvider] Initialized for APP_ENV=${config.appEnv}`);
   }
 
-  /**
-   * Get the messages endpoint URL for Meta Graph API
-   */
   getMessagesUrl() {
     return `${this.graphApiBaseUrl}/${this.graphApiVersion}/${this.phoneNumberId}/messages`;
   }
 
-  /**
-   * Returns the provider name
-   */
   getProviderName() {
     return 'Meta';
   }
 
-  /**
-   * Verify incoming webhook request from Meta
-   * Meta uses GET request with hub.mode, hub.verify_token, and hub.challenge
-   */
+  // Meta verification: GET with hub.mode, hub.verify_token, hub.challenge
   verifyWebhook(req, res) {
     try {
       const mode = req.query['hub.mode'];
@@ -103,10 +80,7 @@ export class MetaProvider extends MessagingProvider {
     }
   }
 
-  /**
-   * Parse incoming Meta webhook payload to normalized message format
-   * Meta structure: nested entry/changes/value format
-   */
+  // Meta structure: nested entry/changes/value format
   parseWebhook(body) {
     const messages = [];
 
@@ -158,19 +132,17 @@ export class MetaProvider extends MessagingProvider {
                 type: 'text',
               });
             } else if (msg.type === 'interactive' && msg.interactive) {
-              // Handle interactive button replies
               if (msg.interactive.type === 'button_reply' && msg.interactive.button_reply) {
                 const buttonId = msg.interactive.button_reply.id;
                 const buttonTitle = msg.interactive.button_reply.title;
 
-                // Map button IDs to synthetic text ("1" or "2") for backward compatibility
+                // Map button IDs to synthetic text for backward compatibility
                 let syntheticText;
                 if (buttonId === VEHICLE_CHOICE_REUSE_ID) {
                   syntheticText = '1';
                 } else if (buttonId === VEHICLE_CHOICE_CHANGE_ID) {
                   syntheticText = '2';
                 } else {
-                  // Unknown button, keep the title as text
                   syntheticText = buttonTitle || 'UNKNOWN_BUTTON';
                 }
 
@@ -181,7 +153,7 @@ export class MetaProvider extends MessagingProvider {
                   from: msg.from,
                   timestamp: msg.timestamp,
                   text: syntheticText,
-                  type: 'text', // Map to 'text' for backward compatibility
+                  type: 'text',
                   originalButtonId: buttonId,
                   originalButtonTitle: buttonTitle,
                 });
@@ -211,12 +183,7 @@ export class MetaProvider extends MessagingProvider {
     return messages;
   }
 
-  /**
-   * Send a text message via Meta Graph API
-   * Includes SAFE_SEND guard check
-   */
   async sendTextMessage(recipientPhone, messageKey, params = {}, language = 'he') {
-    // Phase 3: SAFE_SEND guard check
     const safeSendCheck = canSendTo(recipientPhone);
     if (!safeSendCheck.allowed) {
       console.warn(`🛡️ [SAFE_SEND] Blocked message to ${redactPhone(recipientPhone)}: ${safeSendCheck.reason}`);
@@ -323,14 +290,9 @@ export class MetaProvider extends MessagingProvider {
     }
   }
 
-  /**
-   * Send a vehicle choice message with interactive buttons (Meta-specific)
-   * Includes SAFE_SEND guard check
-   */
   async sendVehicleChoiceMessage(options) {
     const { to, lang = 'he', detailsBlock } = options;
 
-    // Phase 3: SAFE_SEND guard check
     const safeSendCheck = canSendTo(to);
     if (!safeSendCheck.allowed) {
       console.warn(`🛡️ [SAFE_SEND] Blocked vehicle choice message to ${redactPhone(to)}: ${safeSendCheck.reason}`);
@@ -351,14 +313,10 @@ export class MetaProvider extends MessagingProvider {
     }
 
     try {
-      // Resolve body text using i18n
       const bodyText = getMessage(lang, 'reuseVehicleQuestion', { detailsBlock });
-
-      // Resolve button titles using i18n
       const buttonUseSameTitle = getMessage(lang, 'reuseVehicleButtonUseSame', {});
       const buttonChangeTitle = getMessage(lang, 'reuseVehicleButtonChange', {});
 
-      // Build Cloud API payload for interactive buttons
       const payload = {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
@@ -438,7 +396,7 @@ export class MetaProvider extends MessagingProvider {
         success: true,
         messageId: responseData.messages?.[0]?.id,
         data: responseData,
-        bodyText, // Return body text for message persistence
+        bodyText,
       };
     } catch (error) {
       console.error('❌ [Meta] Failed to send WhatsApp interactive buttons:', error.message);
@@ -465,9 +423,6 @@ export class MetaProvider extends MessagingProvider {
     }
   }
 
-  /**
-   * Mark a message as read (Meta-specific)
-   */
   async markMessageAsRead(messageId) {
     try {
       const url = this.getMessagesUrl();

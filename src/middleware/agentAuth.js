@@ -7,10 +7,6 @@
 import { verifyToken, extractTokenFromHeader } from '../utils/jwt.js';
 import Agent from '../models/Agent.js';
 
-/**
- * Middleware to require agent authentication via JWT
- * Attaches authenticated agent to req.agent
- */
 export async function requireAgentAuth(req, res, next) {
   try {
     // Extract token from Authorization header

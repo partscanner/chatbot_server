@@ -4,25 +4,19 @@ import config, { logBootBanner } from './config/runtimeEnv.js';
 import { connectToMongoDB } from './db/mongo.js';
 import { initializeSocketIO } from './services/socket.service.js';
 import { startNoAnswerJob, stopNoAnswerJob } from './jobs/noAnswerJob.js';
+import { startDomainEventSubscriber, stopDomainEventSubscriber } from './infrastructure/events/subscriber.js';
 
 async function startServer() {
   console.log('🚀 Starting Chatbot Part Scanner Server...\n');
 
-  // Log boot banner with environment info (no secrets)
   logBootBanner();
-
   await connectToMongoDB();
 
-  // Create HTTP server (needed for Socket.IO)
   const httpServer = http.createServer(app);
-
-  // Initialize Socket.IO for agent dashboard real-time updates
   const io = initializeSocketIO(httpServer);
-
-  // Make io available to routes via app.set
   app.set('io', io);
 
-  // Start background jobs
+  await startDomainEventSubscriber({ io });
   startNoAnswerJob();
 
   const server = httpServer.listen(config.port, () => {
@@ -42,8 +36,10 @@ async function startServer() {
   const gracefulShutdown = (signal) => {
     console.log(`\n⚠️  Received ${signal}, starting graceful shutdown...`);
 
-    // Stop background jobs
     stopNoAnswerJob();
+    stopDomainEventSubscriber()
+      .then(() => console.log('✅ Domain event subscriber stopped'))
+      .catch(err => console.error('❌ Error stopping domain event subscriber:', err.message));
 
     server.close(() => {
       console.log('🔌 HTTP server closed');

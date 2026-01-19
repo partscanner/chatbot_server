@@ -1,30 +1,13 @@
-/**
- * Human Reply Controller
- * 
- * Handles HTTP endpoints for human agents to send replies to WhatsApp users.
- * This is used when a session is in HUMAN mode (after PartRequest creation).
- * 
- * The agent uses an internal UI to send messages through this endpoint.
- */
-
 import { sendRawTextMessage } from '../services/human.reply.service.js';
 import Session from '../models/Session.js';
 import Message from '../models/Message.js';
 import PartRequest from '../models/PartRequest.js';
 import User from '../models/User.js';
 
-/**
- * Send a reply from a human agent to a WhatsApp user
- * 
- * POST /api/human/reply
- * Body: { to: "whatsapp:+972501234567", message: "texto a enviar" }
- * Header: X-AGENT-SECRET (optional, for basic auth)
- */
 export async function sendHumanReply(req, res) {
   try {
     const { to, message } = req.body;
 
-    // Validation
     if (!to || !message) {
       return res.status(400).json({
         error: 'Bad Request',
@@ -32,13 +15,11 @@ export async function sendHumanReply(req, res) {
       });
     }
 
-    // Normalize phone number (remove whatsapp: prefix if present)
     const normalizedPhone = to.replace('whatsapp:', '').replace('+', '');
     
     console.log(`🤝 Human agent sending reply to ${normalizedPhone}`);
     console.log(`📤 Message: ${message.substring(0, 100)}${message.length > 100 ? '...' : ''}`);
 
-    // Find user by phone
     const user = await User.findOne({ phone: normalizedPhone });
     if (!user) {
       console.warn(`⚠️  User not found for phone: ${normalizedPhone}`);
@@ -48,7 +29,6 @@ export async function sendHumanReply(req, res) {
       });
     }
 
-    // Find active session
     const session = await Session.findActiveByUser(user._id);
     if (!session) {
       console.warn(`⚠️  No active session for user: ${normalizedPhone}`);
@@ -58,7 +38,7 @@ export async function sendHumanReply(req, res) {
       });
     }
 
-    // Send raw text message (bypasses i18n system for human replies)
+    // Bypasses i18n system for human replies
     const result = await sendRawTextMessage(normalizedPhone, message);
     
     if (!result.success) {
@@ -69,7 +49,6 @@ export async function sendHumanReply(req, res) {
       });
     }
 
-    // Save outbound message to database
     await Message.create({
       session: session._id,
       direction: 'outbound',
@@ -77,10 +56,9 @@ export async function sendHumanReply(req, res) {
       body: message,
       whatsappMessageId: result.messageId,
       to: normalizedPhone,
-      sentByHuman: true // Mark as sent by human agent
+      sentByHuman: true
     });
 
-    // Update PartRequest with last support message timestamp
     const partRequest = await PartRequest.findOne({
       session: session._id,
       status: { $in: ['pending', 'in_progress'] }
@@ -88,12 +66,11 @@ export async function sendHumanReply(req, res) {
 
     if (partRequest) {
       partRequest.lastSupportMessageAt = new Date();
-      partRequest.hasUnreadAfterBot = false; // Mark as read by support
+      partRequest.hasUnreadAfterBot = false;
       await partRequest.save();
       console.log(`✅ Updated PartRequest ${partRequest._id} with support reply`);
     }
 
-    // Update session timestamp
     session.lastInteractionAt = new Date();
     await session.save();
 
@@ -115,11 +92,6 @@ export async function sendHumanReply(req, res) {
   }
 }
 
-/**
- * Get conversation history for a user (helper endpoint for agent UI)
- * 
- * GET /api/human/conversation/:phone
- */
 export async function getConversationHistory(req, res) {
   try {
     const phone = req.params.phone.replace('whatsapp:', '').replace('+', '');
@@ -193,4 +165,3 @@ export default {
   sendHumanReply,
   getConversationHistory
 };
-

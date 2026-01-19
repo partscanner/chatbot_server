@@ -1,3 +1,4 @@
+// Persistent user state for Studio webhook flow (state machine, vehicles, mode)
 import mongoose from 'mongoose';
 import { normalizePlate } from '../utils/licensePlate.js';
 
@@ -48,13 +49,11 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: null
   },
-  // State machine fields for Studio integration
   state: {
     type: String,
     enum: ['idle', 'awaiting_plate', 'menu_for_saved_car', 'awaiting_part_for_saved_car', 'awaiting_part_for_new_car'],
     default: 'idle'
   },
-  // Mode: 'bot' for bot interaction, 'human' when handed off to human agent
   mode: {
     type: String,
     enum: ['bot', 'human'],
@@ -83,20 +82,6 @@ userSchema.pre('save', function(next) {
   next();
 });
 
-/**
- * Upserts a vehicle for this user.
- * If vehicle with same plate exists, updates it.
- * If not, adds new vehicle.
- * Updates lastUsedVehiclePlate.
- * 
- * @param {object} vehicleData - Vehicle data
- * @param {string} vehicleData.plate - License plate (will be normalized)
- * @param {string} vehicleData.make - Vehicle make
- * @param {string} vehicleData.model - Vehicle model
- * @param {string} vehicleData.year - Manufacturing year
- * @param {string} vehicleData.color - Vehicle color
- * @param {boolean} vehicleData.isActiveData - From active dataset?
- */
 userSchema.methods.upsertVehicle = function({ plate, make, model, year, color, isActiveData }) {
   if (!plate) {
     console.warn('⚠️  Cannot upsert vehicle without plate');

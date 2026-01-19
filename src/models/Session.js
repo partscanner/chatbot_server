@@ -1,3 +1,4 @@
+// Temporary session state for direct webhook flow (30-minute TTL, uppercase state constants)
 import mongoose from 'mongoose';
 
 const sessionSchema = new mongoose.Schema({

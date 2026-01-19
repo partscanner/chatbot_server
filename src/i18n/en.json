@@ -14,6 +14,8 @@
   "askPartForSavedCar": "Which part would you like us to look for for this car? 🔧\nPlease describe the part in a few words (for example: front oil filter).",
   "askPartForNewCar": "Which part would you like us to look for for this car? 🔧\nPlease describe the part in a few words (for example: front oil filter).",
   "partReceived": "Great! I've got all the details and I'm now looking for the exact part for your car.\nThis might take a little while — a human specialist will get back to you with suitable options. 😊",
+  "partReceivedProcessing": "Request received! 🔄\nI'm processing the details and will send you search results shortly.\nIf there are relevant matches, you'll get direct links. Otherwise, our specialist will follow up. 👍",
+  "partReceivedNeutral": "Got it! 👍\nOur specialist will review your request and send you suitable options shortly.",
   "handoffInfo": "📞 Our specialist will contact you soon.\n\nYour details have been saved in the system.\nEstimated wait time: 10-30 minutes.",
   "sessionExpired": "⏰ Your session has expired.\n\nIf you still need help, please send your vehicle license plate number again.",
   "sessionIdleQuestion": "⏰ It's been a while since our last conversation.\n\nReply:\n1️⃣ to start a new request\n2️⃣ to continue the previous conversation",
@@ -26,6 +28,13 @@
   "serverError": "❌ Server error.\n\nOur server encountered an issue. We're working on it.\nMeanwhile, please try again in a few minutes.",
   "maintenanceMode": "🔧 Our server is in maintenance mode.\n\nWe'll be back soon! Thank you for your patience.",
   "helpCommand": "ℹ️ How can I help?\n\n1️⃣ Send license plate number (7 digits)\n2️⃣ Describe the part you're looking for\n3️⃣ Send a photo of the part\n\nOur specialists will help you find what you need! 🚗",
+  "noResultsHumanFollowup": "We didn't find the part you requested for your vehicle, but our specialist will manually search for it and get back to you soon. 🔍\nPlease wait a few minutes.",
+  "systemError": "We're sorry, we encountered a technical issue. 🔧\nPlease try again later or contact our support.",
+  "enqueueFailedRetry": "❌ We couldn't process your request.\n\nPlease send the license plate number (7-8 digits) again and we'll start over.",
+  "humanWillSearch": "We haven't found your product yet, but a human assistant will search for it especially for you. 🔍\nWe'll get back to you soon!",
+  "partRequestAck": "Got it! 👍\nWe're processing your request and will send you results soon.",
+  "processingWithPanel": "Request received! 🔄\nWe're searching for you now.\n\nYou can track progress here:\n{panelUrl}",
+  "_comment_processingWithPanel": "DEPRECATED for customer messages - contains panel URL. Use partRequestAck instead.",
   "debugTest": "🧪 This is a test message from the WhatsApp Chatbot Part Scanner API.\n\nIf you received this message, the integration is working correctly!"
 }
 

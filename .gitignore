@@ -39,6 +39,9 @@ tmp/
 temp/
 *.tmp
 
+# Internal documentation (drafts, summaries, investigations)
+docs/
+
 # Reports output (not src/reports/)
 /reports/
 /reports/**/*.xlsx

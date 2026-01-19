@@ -1,20 +1,6 @@
-/**
- * Agent Messaging Service
- * 
- * Handles sending WhatsApp messages from agents to customers.
- * Wraps the messaging provider to support raw text messages.
- */
-
 import config from '../config/env.js';
 import twilio from 'twilio';
 
-/**
- * Send a raw text message from agent to customer via WhatsApp
- * 
- * @param {string} recipientPhone - Customer phone number (normalized format)
- * @param {string} messageText - Raw message text to send
- * @returns {Promise<{success: boolean, messageId?: string, error?: string}>}
- */
 export async function sendAgentReply(recipientPhone, messageText) {
   try {
     const providerName = config.messagingProvider || 'meta';
@@ -40,9 +26,6 @@ export async function sendAgentReply(recipientPhone, messageText) {
   }
 }
 
-/**
- * Send message via Meta WhatsApp Cloud API
- */
 async function sendViaMeta(recipientPhone, messageText) {
   const phoneNumberId = config.whatsapp.phoneNumberId;
   const accessToken = config.whatsapp.accessToken;
@@ -83,9 +66,6 @@ async function sendViaMeta(recipientPhone, messageText) {
   };
 }
 
-/**
- * Send message via Twilio WhatsApp API
- */
 async function sendViaTwilio(recipientPhone, messageText) {
   const accountSid = config.twilio.accountSid;
   const authToken = config.twilio.authToken;
@@ -93,24 +73,17 @@ async function sendViaTwilio(recipientPhone, messageText) {
   
   const client = twilio(accountSid, authToken);
   
-  // Format the FROM number (should already be "whatsapp:+..." from env)
-  // If it already has whatsapp: prefix, use as-is
-  // Otherwise, add whatsapp: prefix and ensure + is present
   let twilioFrom;
   if (whatsappNumber.startsWith('whatsapp:')) {
-    twilioFrom = whatsappNumber; // Already correctly formatted
+    twilioFrom = whatsappNumber;
   } else {
-    // Add whatsapp: prefix and ensure phone has +
     const phoneWithPlus = whatsappNumber.startsWith('+') ? whatsappNumber : `+${whatsappNumber}`;
     twilioFrom = `whatsapp:${phoneWithPlus}`;
   }
   
-  // Format the TO number
-  // Ensure it has + and whatsapp: prefix
   const phoneWithPlus = recipientPhone.startsWith('+') ? recipientPhone : `+${recipientPhone}`;
   const twilioTo = phoneWithPlus.startsWith('whatsapp:') ? phoneWithPlus : `whatsapp:${phoneWithPlus}`;
 
-  // Debug log to verify correct formatting
   console.log('[AgentMessaging] Twilio payload:', { 
     from: twilioFrom, 
     to: twilioTo, 
@@ -134,4 +107,3 @@ async function sendViaTwilio(recipientPhone, messageText) {
 export default {
   sendAgentReply
 };
-

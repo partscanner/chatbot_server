@@ -1,17 +1,7 @@
-/**
- * Human Reply Service
- * 
- * Handles sending raw text messages from human agents to WhatsApp users.
- * This bypasses the i18n system since human agents write messages directly.
- */
-
 import config from '../config/env.js';
 import twilio from 'twilio';
 
-/**
- * Send a raw text message from human agent
- * Works with both Meta and Twilio based on MESSAGING_PROVIDER
- */
+// Bypasses i18n - human agents write messages directly
 export async function sendRawTextMessage(recipientPhone, messageText) {
   const provider = config.messagingProvider || 'meta';
   
@@ -22,9 +12,6 @@ export async function sendRawTextMessage(recipientPhone, messageText) {
   }
 }
 
-/**
- * Send via Twilio SDK
- */
 async function sendViaTwilio(recipientPhone, messageText) {
   try {
     const accountSid = config.twilio.accountSid;
@@ -33,7 +20,6 @@ async function sendViaTwilio(recipientPhone, messageText) {
     
     const client = twilio(accountSid, authToken);
     
-    // Normalize phone for Twilio
     const to = recipientPhone.startsWith('whatsapp:') 
       ? recipientPhone 
       : `whatsapp:+${recipientPhone}`;
@@ -68,9 +54,6 @@ async function sendViaTwilio(recipientPhone, messageText) {
   }
 }
 
-/**
- * Send via Meta Graph API
- */
 async function sendViaMeta(recipientPhone, messageText) {
   try {
     const phoneNumberId = config.whatsapp.phoneNumberId;
@@ -127,4 +110,3 @@ async function sendViaMeta(recipientPhone, messageText) {
 export default {
   sendRawTextMessage
 };
-

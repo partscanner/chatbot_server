@@ -1,13 +1,3 @@
-/**
- * Socket.IO Service
- * 
- * Handles real-time updates for the agent dashboard via Socket.IO.
- * 
- * Events:
- * - From client: agent:join, agent:subscribeConversation, agent:unsubscribeConversation
- * - From server: conversation:new, conversation:updated, message:new
- */
-
 import { Server } from 'socket.io';
 import { verifyToken } from '../utils/jwt.js';
 import Agent from '../models/Agent.js';
@@ -15,18 +5,11 @@ import { socketCorsConfig } from '../config/cors.js';
 
 let io = null;
 
-/**
- * Initialize Socket.IO server
- * @param {object} httpServer - HTTP server instance
- * @returns {object} Socket.IO server instance
- */
 export function initializeSocketIO(httpServer) {
-  // Use centralized CORS configuration for consistency with Express REST API
   io = new Server(httpServer, {
     cors: socketCorsConfig
   });
 
-  // Authentication middleware
   io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
@@ -36,14 +19,12 @@ export function initializeSocketIO(httpServer) {
         return next(new Error('Authentication required'));
       }
 
-      // Verify JWT token
       const decoded = verifyToken(token);
       if (!decoded) {
         console.log('[AgentSocket] Connection rejected: Invalid token');
         return next(new Error('Invalid or expired token'));
       }
 
-      // Load agent
       const agent = await Agent.findById(decoded.agentId);
       if (!agent) {
         console.log('[AgentSocket] Connection rejected: Agent not found');
@@ -55,7 +36,6 @@ export function initializeSocketIO(httpServer) {
         return next(new Error('Agent account is inactive'));
       }
 
-      // Attach agent data to socket
       socket.data.agentId = agent._id;
       socket.data.agentEmail = agent.email;
 
@@ -68,22 +48,17 @@ export function initializeSocketIO(httpServer) {
     }
   });
 
-  // Connection handler
   io.on('connection', (socket) => {
     const agentEmail = socket.data.agentEmail;
     console.log(`[AgentSocket] Agent connected: ${agentEmail} (${socket.id})`);
 
-    // Join agent to global "agents" room for broadcasts
     socket.join('agents');
 
-    // Handle agent:join event
     socket.on('agent:join', (data) => {
       console.log(`[AgentSocket] Agent ${agentEmail} joined with data:`, data);
-      // Agent already in "agents" room, just acknowledge
       socket.emit('agent:joined', { success: true });
     });
 
-    // Handle agent:subscribeConversation event
     socket.on('agent:subscribeConversation', (data) => {
       const { conversationId } = data;
       console.log(`[AgentSocket] Agent ${agentEmail} subscribing to conversation: ${conversationId}`);
@@ -96,7 +71,6 @@ export function initializeSocketIO(httpServer) {
       }
     });
 
-    // Handle agent:unsubscribeConversation event
     socket.on('agent:unsubscribeConversation', (data) => {
       const { conversationId } = data;
       console.log(`[AgentSocket] Agent ${agentEmail} unsubscribing from conversation: ${conversationId}`);
@@ -109,7 +83,6 @@ export function initializeSocketIO(httpServer) {
       }
     });
 
-    // Handle disconnect
     socket.on('disconnect', (reason) => {
       console.log(`[AgentSocket] Agent disconnected: ${agentEmail} (${socket.id}) - ${reason}`);
     });
@@ -120,65 +93,99 @@ export function initializeSocketIO(httpServer) {
   return io;
 }
 
-/**
- * Get Socket.IO server instance
- * @returns {object|null} Socket.IO server instance
- */
 export function getSocketIO() {
   return io;
 }
 
-/**
- * Normalize conversation object to ensure workflowStatus is always present
- * Defensive normalization for legacy conversations that may not have the field
- * @param {object} conversation - Conversation object
- * @returns {object} Normalized conversation with workflowStatus guaranteed
- */
+// Defensive: normalize workflowStatus for legacy conversations (defaults to 'new')
 function normalizeConversation(conversation) {
   if (!conversation) return conversation;
   
-  // Defensive: Ensure workflowStatus is always present (defaults to 'new' for legacy docs)
-  if (conversation.workflowStatus === null || conversation.workflowStatus === undefined) {
+  const normalized = { ...conversation };
+  
+  if (normalized.workflowStatus === null || normalized.workflowStatus === undefined) {
     console.warn(`[AgentSocket] ⚠️  Conversation ${conversation._id} has undefined workflowStatus, defaulting to 'new'`);
-    return { ...conversation, workflowStatus: 'new' };
+    normalized.workflowStatus = 'new';
   }
   
-  return conversation;
+  if (conversation.automation) {
+    normalized.automation = conversation.automation;
+  }
+  
+  return normalized;
 }
 
-/**
- * Emit conversation:new event to all agents
- * @param {object} conversation - Conversation object
- */
-export function emitConversationNew(conversation) {
+export function emitConversationNew(conversation, requestId = null) {
   if (io) {
     const normalized = normalizeConversation(conversation);
+    const payload = { conversation: normalized };
+    
+    if (requestId) {
+      payload.meta = { ...(payload.meta || {}), requestId };
+    }
+    
     console.log(`[AgentSocket] Emitting conversation:new for: ${conversation._id}`);
-    io.to('agents').emit('conversation:new', { conversation: normalized });
+    io.to('agents').emit('conversation:new', payload);
   }
 }
 
-/**
- * Emit conversation:updated event to all agents
- * @param {object} conversation - Conversation object
- */
-export function emitConversationUpdated(conversation) {
+export function emitConversationUpdated(conversation, requestId = null) {
   if (io) {
     const normalized = normalizeConversation(conversation);
+    const payload = { conversation: normalized };
+    
+    if (requestId) {
+      payload.meta = { ...(payload.meta || {}), requestId };
+    }
+    
     console.log(`[AgentSocket] Emitting conversation:updated for: ${conversation._id}`);
-    io.to('agents').emit('conversation:updated', { conversation: normalized });
+    io.to('agents').emit('conversation:updated', payload);
   }
 }
 
-/**
- * Emit message:new event to all agents
- * @param {string} conversationId - Conversation ID
- * @param {object} message - Message object
- */
-export function emitMessageNew(conversationId, message) {
+export function emitMessageNew(conversationId, message, requestId = null) {
   if (io) {
+    const payload = { conversationId, message };
+    
+    if (requestId) {
+      payload.meta = { ...(payload.meta || {}), requestId };
+    }
+    
     console.log(`[AgentSocket] Emitting message:new for conversation: ${conversationId}`);
-    io.to('agents').emit('message:new', { conversationId, message });
+    io.to('agents').emit('message:new', payload);
+  }
+}
+
+export function emitPreHandoffResult(conversationId, preHandoffData, requestId = null) {
+  if (io) {
+    const payload = {
+      conversationId,
+      status: preHandoffData.status,
+      results: preHandoffData.results || [],
+      urls: preHandoffData.urls || [],
+      resultsCount: preHandoffData.resultsCount || 0,
+      urlsCount: (preHandoffData.urls || []).length,
+      errorCode: preHandoffData.errorCode,
+      errorMessage: preHandoffData.errorMessage,
+      customerNotified: preHandoffData.customerNotified || false,
+      customerMessageKey: preHandoffData.customerMessageKey || null,
+      normalized: preHandoffData.normalized || null,
+    };
+    
+    if (requestId) {
+      payload.meta = { ...(payload.meta || {}), requestId };
+    }
+    
+    console.log(`[AgentSocket] Emitting conversation:n8n_results for: ${conversationId}`);
+    console.log(`[AgentSocket]    Status: ${preHandoffData.status}`);
+    console.log(`[AgentSocket]    Results: ${payload.resultsCount}, URLs: ${payload.urlsCount}`);
+    console.log(`[AgentSocket]    Customer notified: ${payload.customerNotified}`);
+    if (payload.normalized) {
+      console.log(`[AgentSocket]    Normalized searchline: "${payload.normalized.searchline}"`);
+      console.log(`[AgentSocket]    Normalized car_type: "${payload.normalized.car_type}"`);
+    }
+    
+    io.to('agents').emit('conversation:n8n_results', payload);
   }
 }
 
@@ -187,6 +194,6 @@ export default {
   getSocketIO,
   emitConversationNew,
   emitConversationUpdated,
-  emitMessageNew
+  emitMessageNew,
+  emitPreHandoffResult
 };
-
