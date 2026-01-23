@@ -437,12 +437,13 @@ const govApiRetries = parseInt(process.env.GOV_API_RETRIES || '2', 10);
 const govApiBaseDelayMs = parseInt(process.env.GOV_API_BASE_DELAY_MS || '1000', 10);
 const govApiEnabled = process.env.GOV_API_ENABLED !== 'false';
 
-// SMTP (can be shared or split; we support both)
-const smtpHost = process.env.SMTP_HOST || '';
-const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
-const smtpSecure = process.env.SMTP_SECURE === 'true';
-const smtpUser = process.env.SMTP_USER || null;
-const smtpPass = process.env.SMTP_PASS || null;
+// SMTP (environment-specific)
+const smtpHost = getEnvVar('SMTP_HOST_DEV', 'SMTP_HOST_PROD') || '';
+const smtpPort = parseInt(getEnvVar('SMTP_PORT_DEV', 'SMTP_PORT_PROD') || '587', 10);
+const smtpSecureRaw = getEnvVar('SMTP_SECURE_DEV', 'SMTP_SECURE_PROD');
+const smtpSecure = smtpSecureRaw === 'true';
+const smtpUser = getEnvVar('SMTP_USER_DEV', 'SMTP_USER_PROD') || null;
+const smtpPass = getEnvVar('SMTP_PASS_DEV', 'SMTP_PASS_PROD') || null;
 
 // Notifications (environment-specific recipients)
 const notifyChannels = (process.env.NOTIFY_CHANNELS || 'email')
@@ -453,37 +454,76 @@ const notifyEmailTo = getEnvVar('NOTIFY_EMAIL_TO_DEV', 'NOTIFY_EMAIL_TO_PROD') |
 const notifyEmailFrom = getEnvVar('NOTIFY_EMAIL_FROM_DEV', 'NOTIFY_EMAIL_FROM_PROD') || 'no-reply@partscanner.co.il';
 const notifyWhatsappInternalNumber = process.env.NOTIFY_WHATSAPP_INTERNAL_NUMBER || null;
 
-// SMTP Validation (if email notifications enabled) - only in production
+// SMTP Validation (if email notifications enabled)
 const normalizedChannels = notifyChannels.map(ch => ch.trim().toLowerCase());
 
-if (normalizedChannels.includes('email') && isProd) {
+if (normalizedChannels.includes('email')) {
   const smtpIssues = [];
+  const envSuffix = isProd ? 'PROD' : 'DEV';
   
   if (!smtpHost || smtpHost.trim() === '') {
-    smtpIssues.push('SMTP_HOST is required when email notifications enabled');
+    smtpIssues.push(`SMTP_HOST_${envSuffix} is required when email notifications enabled`);
   }
   
   if (!notifyEmailTo || notifyEmailTo.trim() === '') {
-    const varName = 'NOTIFY_EMAIL_TO_PROD';
-    smtpIssues.push(`${varName} is required when email notifications enabled`);
+    smtpIssues.push(`NOTIFY_EMAIL_TO_${envSuffix} is required when email notifications enabled`);
+  }
+  
+  // In production, enforce stricter validation
+  if (isProd) {
+    if (!smtpUser || smtpUser.trim() === '') {
+      smtpIssues.push(`SMTP_USER_${envSuffix} is required in production`);
+    }
+    
+    if (!smtpPass || smtpPass.trim() === '') {
+      smtpIssues.push(`SMTP_PASS_${envSuffix} is required in production`);
+    }
   }
   
   if (smtpIssues.length > 0) {
-    fatalError('Email notification configuration incomplete', [
-      'NOTIFY_CHANNELS includes "email" but configuration is incomplete:',
-      '',
-      ...smtpIssues.map(issue => `  ✗ ${issue}`),
-      '',
-      'Required variables:',
-      '  SMTP_HOST - SMTP server hostname',
-      '  SMTP_PORT - SMTP server port (default: 587)',
-      '  SMTP_USER - SMTP authentication username (optional)',
-      '  SMTP_PASS - SMTP authentication password (optional)',
-      '  NOTIFY_EMAIL_TO_PROD - Email recipient(s)',
-      '  NOTIFY_EMAIL_FROM_PROD - Email sender',
-      '',
-      'To disable email notifications: NOTIFY_CHANNELS=',
-    ]);
+    const severity = isProd ? 'FATAL' : 'WARNING';
+    const message = isProd 
+      ? 'Email notification configuration incomplete in PRODUCTION'
+      : 'Email notification configuration incomplete in DEVELOPMENT';
+    
+    if (isProd) {
+      // Fail fast in production
+      fatalError(message, [
+        'NOTIFY_CHANNELS includes "email" but configuration is incomplete:',
+        '',
+        ...smtpIssues.map(issue => `  ✗ ${issue}`),
+        '',
+        'Required variables for PRODUCTION:',
+        `  SMTP_HOST_${envSuffix} - SMTP server hostname`,
+        `  SMTP_PORT_${envSuffix} - SMTP server port (default: 587)`,
+        `  SMTP_SECURE_${envSuffix} - Use SSL (true for 465, false for 587)`,
+        `  SMTP_USER_${envSuffix} - SMTP authentication username`,
+        `  SMTP_PASS_${envSuffix} - SMTP authentication password`,
+        `  NOTIFY_EMAIL_TO_${envSuffix} - Email recipient(s)`,
+        `  NOTIFY_EMAIL_FROM_${envSuffix} - Email sender`,
+        '',
+        'To disable email notifications: NOTIFY_CHANNELS=',
+      ]);
+    } else {
+      // Warn in development but allow startup
+      console.warn('╔══════════════════════════════════════════════════════════════════╗');
+      console.warn(`║  ${severity}: ${message.padEnd(55)}║`);
+      console.warn('╟──────────────────────────────────────────────────────────────────╢');
+      for (const issue of smtpIssues) {
+        console.warn(`║  ✗ ${issue.slice(0, 62).padEnd(64)}║`);
+      }
+      console.warn('╟──────────────────────────────────────────────────────────────────╢');
+      console.warn('║  Email notifications will be skipped until configured.           ║');
+      console.warn('║  Server will continue to start.                                  ║');
+      console.warn('╟──────────────────────────────────────────────────────────────────╢');
+      console.warn('║  Required variables for DEVELOPMENT:                             ║');
+      console.warn(`║    SMTP_HOST_${envSuffix}                                                   ║`);
+      console.warn(`║    SMTP_USER_${envSuffix}                                                   ║`);
+      console.warn(`║    SMTP_PASS_${envSuffix}                                                   ║`);
+      console.warn(`║    NOTIFY_EMAIL_TO_${envSuffix}                                             ║`);
+      console.warn('║  Or disable: NOTIFY_CHANNELS=                                    ║');
+      console.warn('╚══════════════════════════════════════════════════════════════════╝');
+    }
   }
 }
 
@@ -819,6 +859,20 @@ export function logBootBanner() {
   const govApiStatus = config.govApi.activeResourceId ? '✅ Active' : '❌ Missing';
   const govApiInactive = config.govApi.inactiveResourceId ? ' + Inactive fallback' : '';
   console.log(`║  Gov API:    ${(govApiStatus + govApiInactive).padEnd(52)}║`);
+  
+  // Email/SMTP status
+  const smtpConfigured = config.smtp.host && config.smtp.host.trim() !== '';
+  const emailEnabled = config.notifications.channels.includes('email');
+  if (emailEnabled) {
+    const smtpStatus = smtpConfigured ? `✅ ${config.smtp.host}:${config.smtp.port}` : '❌ Not configured';
+    console.log(`║  SMTP:       ${smtpStatus.padEnd(52)}║`);
+    
+    const recipientDisplay = config.notifications.emailTo 
+      ? config.notifications.emailTo.split(',')[0] + (config.notifications.emailTo.split(',').length > 1 ? '...' : '')
+      : '(not set)';
+    console.log(`║  Email To:   ${recipientDisplay.padEnd(52)}║`);
+  }
+  
   console.log('╚══════════════════════════════════════════════════════════════════╝');
   console.log('');
 }
