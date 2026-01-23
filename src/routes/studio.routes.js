@@ -1,7 +1,7 @@
 // Twilio sends malformed JSON (raw newlines) - parse as text, not JSON
 
 import express from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { handleStudioBotWebhookSafe } from '../controllers/studio.controller.js';
 import { studioAuth } from '../middleware/studioAuth.js';
 
@@ -22,11 +22,7 @@ const studioLimiter = rateLimit({
       handoff: false
     });
   },
-  keyGenerator: (req) => {
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
-    console.log(`[StudioRateLimit] Generated key for IP: ${ip} (X-Forwarded-For: ${req.headers['x-forwarded-for'] || 'none'})`);
-    return ip;
-  },
+  keyGenerator: ipKeyGenerator,
 });
 
 router.post('/bot-webhook', studioTextParser, studioLimiter, studioAuth, handleStudioBotWebhookSafe);

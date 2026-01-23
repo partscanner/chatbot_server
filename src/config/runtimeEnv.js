@@ -325,44 +325,6 @@ if (validationErrors.length > 0) {
   process.exit(1);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SMTP Validation (if email notifications enabled)
-// ─────────────────────────────────────────────────────────────────────────────
-
-const normalizedChannels = notifyChannels.map(ch => ch.trim().toLowerCase());
-
-if (normalizedChannels.includes('email')) {
-  const smtpIssues = [];
-  
-  if (!smtpHost || smtpHost.trim() === '') {
-    smtpIssues.push('SMTP_HOST is required when email notifications enabled');
-  }
-  
-  if (!notifyEmailTo || notifyEmailTo.trim() === '') {
-    const varName = isDev ? 'NOTIFY_EMAIL_TO_DEV' : 'NOTIFY_EMAIL_TO_PROD';
-    smtpIssues.push(`${varName} is required when email notifications enabled`);
-  }
-  
-  if (smtpIssues.length > 0) {
-    fatalError('Email notification configuration incomplete', [
-      'NOTIFY_CHANNELS includes "email" but configuration is incomplete:',
-      '',
-      ...smtpIssues.map(issue => `  ✗ ${issue}`),
-      '',
-      'Required variables:',
-      '  SMTP_HOST - SMTP server hostname',
-      '  SMTP_PORT - SMTP server port (default: 587)',
-      '  SMTP_USER - SMTP authentication username (optional)',
-      '  SMTP_PASS - SMTP authentication password (optional)',
-      `  NOTIFY_EMAIL_TO_${isProd ? 'PROD' : 'DEV'} - Email recipient(s)`,
-      `  NOTIFY_EMAIL_FROM_${isProd ? 'PROD' : 'DEV'} - Email sender`,
-      '',
-      'To disable email notifications: NOTIFY_CHANNELS=',
-    ]);
-  }
-}
-
-
 const dbNameSuffixDev = process.env.DB_NAME_SUFFIX_DEV || '_dev';
 const dbNameSuffixProd = process.env.DB_NAME_SUFFIX_PROD || '_prod';
 const dbNameEnforcement = process.env.DB_NAME_ENFORCEMENT !== 'false';
@@ -490,6 +452,40 @@ const notifyChannels = (process.env.NOTIFY_CHANNELS || 'email')
 const notifyEmailTo = getEnvVar('NOTIFY_EMAIL_TO_DEV', 'NOTIFY_EMAIL_TO_PROD') || 'admin@partscanner.co.il';
 const notifyEmailFrom = getEnvVar('NOTIFY_EMAIL_FROM_DEV', 'NOTIFY_EMAIL_FROM_PROD') || 'no-reply@partscanner.co.il';
 const notifyWhatsappInternalNumber = process.env.NOTIFY_WHATSAPP_INTERNAL_NUMBER || null;
+
+// SMTP Validation (if email notifications enabled) - only in production
+const normalizedChannels = notifyChannels.map(ch => ch.trim().toLowerCase());
+
+if (normalizedChannels.includes('email') && isProd) {
+  const smtpIssues = [];
+  
+  if (!smtpHost || smtpHost.trim() === '') {
+    smtpIssues.push('SMTP_HOST is required when email notifications enabled');
+  }
+  
+  if (!notifyEmailTo || notifyEmailTo.trim() === '') {
+    const varName = 'NOTIFY_EMAIL_TO_PROD';
+    smtpIssues.push(`${varName} is required when email notifications enabled`);
+  }
+  
+  if (smtpIssues.length > 0) {
+    fatalError('Email notification configuration incomplete', [
+      'NOTIFY_CHANNELS includes "email" but configuration is incomplete:',
+      '',
+      ...smtpIssues.map(issue => `  ✗ ${issue}`),
+      '',
+      'Required variables:',
+      '  SMTP_HOST - SMTP server hostname',
+      '  SMTP_PORT - SMTP server port (default: 587)',
+      '  SMTP_USER - SMTP authentication username (optional)',
+      '  SMTP_PASS - SMTP authentication password (optional)',
+      '  NOTIFY_EMAIL_TO_PROD - Email recipient(s)',
+      '  NOTIFY_EMAIL_FROM_PROD - Email sender',
+      '',
+      'To disable email notifications: NOTIFY_CHANNELS=',
+    ]);
+  }
+}
 
 // Session timing
 const sessionIdleMinutes = parseInt(process.env.SESSION_IDLE_MINUTES || '60', 10);
