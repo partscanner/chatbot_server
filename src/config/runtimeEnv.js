@@ -1,24 +1,5 @@
 /**
- * Runtime Environment Configuration
- *
- * Centralized configuration module that:
- * - Validates APP_ENV ∈ {"development", "production"}
- * - Validates APP_ENV/NODE_ENV consistency
- * - Resolves per-environment variables (*_DEV / *_PROD)
- * - Enforces database naming conventions
- * - Validates CORS for production safety
- * - Configures SAFE_SEND messaging guards
- * - Fails fast with clear errors if required vars are missing
- * - Never exposes secrets in logs or error messages
- *
- * Phase 3 Additions:
- * - APP_ENV/NODE_ENV integrity guards
- * - DB name suffix validation
- * - CORS localhost check for production
- * - SAFE_SEND mode with recipient allowlist
- * - LOG_LEVEL support
- * - API_BASE_PATH for webhook mounting
- *
+
  * Usage:
  *   import config from './runtimeEnv.js';
  *   console.log(config.appEnv);           // 'development' | 'production'
@@ -139,10 +120,6 @@ if (!VALID_APP_ENVS.includes(rawAppEnv)) {
 const appEnv = rawAppEnv;
 const isDev = appEnv === 'development';
 const isProd = appEnv === 'production';
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 3: APP_ENV / NODE_ENV Integrity Guard
-// ─────────────────────────────────────────────────────────────────────────────
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 
@@ -299,7 +276,6 @@ const studioWebhookSecret = optionalEnvVar(
   null
 );
 
-// ─── Phase 2: Panel Base URL (for panel-first auto-links) ───
 // CRITICAL: Never default to localhost - it will be sent to customers!
 // If not configured, panel URLs will be omitted from messages (which is safe).
 const panelBaseUrl = optionalEnvVar(
@@ -349,10 +325,6 @@ if (validationErrors.length > 0) {
   process.exit(1);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 3: Database Name Suffix Validation
-// ─────────────────────────────────────────────────────────────────────────────
-
 const dbNameSuffixDev = process.env.DB_NAME_SUFFIX_DEV || '_dev';
 const dbNameSuffixProd = process.env.DB_NAME_SUFFIX_PROD || '_prod';
 const dbNameEnforcement = process.env.DB_NAME_ENFORCEMENT !== 'false';
@@ -397,10 +369,6 @@ if (dbNameEnforcement && dbName !== '(unknown)' && dbName !== '(default)') {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 3: CORS Production Safety Check
-// ─────────────────────────────────────────────────────────────────────────────
-
 const corsEnforcement = process.env.CORS_ENFORCEMENT !== 'false';
 
 if (isProd && corsEnforcement && allowedOrigins.length > 0) {
@@ -421,10 +389,6 @@ if (isProd && corsEnforcement && allowedOrigins.length > 0) {
     ]);
   }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 3: SAFE_SEND Messaging Guard Configuration
-// ─────────────────────────────────────────────────────────────────────────────
 
 // SAFE_SEND defaults to true in development, false in production
 const safeSendRaw = process.env.SAFE_SEND;
@@ -448,16 +412,9 @@ if (testWhatsappTo) {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 3: LOG_LEVEL Configuration
-// ─────────────────────────────────────────────────────────────────────────────
-
 const logLevelRaw = process.env.LOG_LEVEL || (isDev ? 'debug' : 'info');
 const logLevel = VALID_LOG_LEVELS.includes(logLevelRaw) ? logLevelRaw : 'info';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 3: API_BASE_PATH Configuration
-// ─────────────────────────────────────────────────────────────────────────────
 
 const apiBasePath = process.env.API_BASE_PATH || '';
 // Ensure it starts with / if set, but don't add trailing /
@@ -480,21 +437,95 @@ const govApiRetries = parseInt(process.env.GOV_API_RETRIES || '2', 10);
 const govApiBaseDelayMs = parseInt(process.env.GOV_API_BASE_DELAY_MS || '1000', 10);
 const govApiEnabled = process.env.GOV_API_ENABLED !== 'false';
 
-// SMTP (can be shared or split; we support both)
-const smtpHost = process.env.SMTP_HOST || '';
-const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
-const smtpSecure = process.env.SMTP_SECURE === 'true';
-const smtpUser = process.env.SMTP_USER || null;
-const smtpPass = process.env.SMTP_PASS || null;
+// SMTP (environment-specific)
+const smtpHost = getEnvVar('SMTP_HOST_DEV', 'SMTP_HOST_PROD') || '';
+const smtpPort = parseInt(getEnvVar('SMTP_PORT_DEV', 'SMTP_PORT_PROD') || '587', 10);
+const smtpSecureRaw = getEnvVar('SMTP_SECURE_DEV', 'SMTP_SECURE_PROD');
+const smtpSecure = smtpSecureRaw === 'true';
+const smtpUser = getEnvVar('SMTP_USER_DEV', 'SMTP_USER_PROD') || null;
+const smtpPass = getEnvVar('SMTP_PASS_DEV', 'SMTP_PASS_PROD') || null;
 
-// Notifications
+// Notifications (environment-specific recipients)
 const notifyChannels = (process.env.NOTIFY_CHANNELS || 'email')
   .split(',')
   .map((c) => c.trim())
   .filter(Boolean);
-const notifyEmailTo = process.env.NOTIFY_EMAIL_TO || 'admin@partscanner.co.il';
-const notifyEmailFrom = process.env.NOTIFY_EMAIL_FROM || 'no-reply@partscanner.co.il';
+const notifyEmailTo = getEnvVar('NOTIFY_EMAIL_TO_DEV', 'NOTIFY_EMAIL_TO_PROD') || 'admin@partscanner.co.il';
+const notifyEmailFrom = getEnvVar('NOTIFY_EMAIL_FROM_DEV', 'NOTIFY_EMAIL_FROM_PROD') || 'no-reply@partscanner.co.il';
 const notifyWhatsappInternalNumber = process.env.NOTIFY_WHATSAPP_INTERNAL_NUMBER || null;
+
+// SMTP Validation (if email notifications enabled)
+const normalizedChannels = notifyChannels.map(ch => ch.trim().toLowerCase());
+
+if (normalizedChannels.includes('email')) {
+  const smtpIssues = [];
+  const envSuffix = isProd ? 'PROD' : 'DEV';
+  
+  if (!smtpHost || smtpHost.trim() === '') {
+    smtpIssues.push(`SMTP_HOST_${envSuffix} is required when email notifications enabled`);
+  }
+  
+  if (!notifyEmailTo || notifyEmailTo.trim() === '') {
+    smtpIssues.push(`NOTIFY_EMAIL_TO_${envSuffix} is required when email notifications enabled`);
+  }
+  
+  // In production, enforce stricter validation
+  if (isProd) {
+    if (!smtpUser || smtpUser.trim() === '') {
+      smtpIssues.push(`SMTP_USER_${envSuffix} is required in production`);
+    }
+    
+    if (!smtpPass || smtpPass.trim() === '') {
+      smtpIssues.push(`SMTP_PASS_${envSuffix} is required in production`);
+    }
+  }
+  
+  if (smtpIssues.length > 0) {
+    const severity = isProd ? 'FATAL' : 'WARNING';
+    const message = isProd 
+      ? 'Email notification configuration incomplete in PRODUCTION'
+      : 'Email notification configuration incomplete in DEVELOPMENT';
+    
+    if (isProd) {
+      // Fail fast in production
+      fatalError(message, [
+        'NOTIFY_CHANNELS includes "email" but configuration is incomplete:',
+        '',
+        ...smtpIssues.map(issue => `  ✗ ${issue}`),
+        '',
+        'Required variables for PRODUCTION:',
+        `  SMTP_HOST_${envSuffix} - SMTP server hostname`,
+        `  SMTP_PORT_${envSuffix} - SMTP server port (default: 587)`,
+        `  SMTP_SECURE_${envSuffix} - Use SSL (true for 465, false for 587)`,
+        `  SMTP_USER_${envSuffix} - SMTP authentication username`,
+        `  SMTP_PASS_${envSuffix} - SMTP authentication password`,
+        `  NOTIFY_EMAIL_TO_${envSuffix} - Email recipient(s)`,
+        `  NOTIFY_EMAIL_FROM_${envSuffix} - Email sender`,
+        '',
+        'To disable email notifications: NOTIFY_CHANNELS=',
+      ]);
+    } else {
+      // Warn in development but allow startup
+      console.warn('╔══════════════════════════════════════════════════════════════════╗');
+      console.warn(`║  ${severity}: ${message.padEnd(55)}║`);
+      console.warn('╟──────────────────────────────────────────────────────────────────╢');
+      for (const issue of smtpIssues) {
+        console.warn(`║  ✗ ${issue.slice(0, 62).padEnd(64)}║`);
+      }
+      console.warn('╟──────────────────────────────────────────────────────────────────╢');
+      console.warn('║  Email notifications will be skipped until configured.           ║');
+      console.warn('║  Server will continue to start.                                  ║');
+      console.warn('╟──────────────────────────────────────────────────────────────────╢');
+      console.warn('║  Required variables for DEVELOPMENT:                             ║');
+      console.warn(`║    SMTP_HOST_${envSuffix}                                                   ║`);
+      console.warn(`║    SMTP_USER_${envSuffix}                                                   ║`);
+      console.warn(`║    SMTP_PASS_${envSuffix}                                                   ║`);
+      console.warn(`║    NOTIFY_EMAIL_TO_${envSuffix}                                             ║`);
+      console.warn('║  Or disable: NOTIFY_CHANNELS=                                    ║');
+      console.warn('╚══════════════════════════════════════════════════════════════════╝');
+    }
+  }
+}
 
 // Session timing
 const sessionIdleMinutes = parseInt(process.env.SESSION_IDLE_MINUTES || '60', 10);
@@ -519,9 +550,6 @@ const i18nMinDictHitRate = process.env.I18N_MIN_DICT_HIT_RATE || '0.50';
 const i18nMaxFallbackRate = process.env.I18N_MAX_FALLBACK_RATE || '0.40';
 const i18nProviderMaxCalls = process.env.I18N_PROVIDER_MAX_CALLS || '200';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 0: Redis Configuration (for Queue + Worker Infrastructure)
-// ─────────────────────────────────────────────────────────────────────────────
 
 const redisUrl = getEnvVar('REDIS_URL_DEV', 'REDIS_URL_PROD');
 
@@ -552,7 +580,7 @@ if (autoLinksAsyncEnabled && !redisUrl) {
   ]);
 }
 
-// Phase 2: Validate panel URL for production if async enabled
+
 if (autoLinksAsyncEnabled && isProd && !panelBaseUrl) {
   fatalError('Panel configuration missing for async auto-links in production', [
     'AUTO_LINKS_ASYNC_ENABLED_PROD=true requires PANEL_BASE_URL_PROD',
@@ -576,9 +604,6 @@ const redisConnectTimeout = parseInt(
   10
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Phase 1: n8n Pre-Handoff Integration Configuration
-// ─────────────────────────────────────────────────────────────────────────────
 
 const n8nEnabledDev = process.env.N8N_ENABLED_DEV === 'true';
 const n8nEnabledProd = process.env.N8N_ENABLED_PROD === 'true';
@@ -687,7 +712,7 @@ const config = {
     whatsappNumber: twilioWhatsappNumber,
   },
 
-  // Phase 3: SAFE_SEND Configuration
+ 
   safeSend: {
     enabled: safeSendEnabled,
     allowlist: recipientAllowlist,
@@ -783,22 +808,20 @@ const config = {
     providerMaxCalls: i18nProviderMaxCalls,
   },
 
-  // Phase 1: n8n Pre-Handoff Integration
+
   n8n: n8nConfig,
 
-  // Phase 0: Redis Configuration
+
   redis: {
     url: redisUrl,
     maxRetriesPerRequest: redisMaxRetriesPerRequest,
     connectTimeout: redisConnectTimeout,
   },
 
-  // Phase 0: Auto-Links Async Feature Flag
   autoLinks: {
     asyncEnabled: autoLinksAsyncEnabled,
   },
 
-  // Phase 2: Panel Base URL
   panel: {
     baseUrl: panelBaseUrl,
   },
@@ -836,6 +859,20 @@ export function logBootBanner() {
   const govApiStatus = config.govApi.activeResourceId ? '✅ Active' : '❌ Missing';
   const govApiInactive = config.govApi.inactiveResourceId ? ' + Inactive fallback' : '';
   console.log(`║  Gov API:    ${(govApiStatus + govApiInactive).padEnd(52)}║`);
+  
+  // Email/SMTP status
+  const smtpConfigured = config.smtp.host && config.smtp.host.trim() !== '';
+  const emailEnabled = config.notifications.channels.includes('email');
+  if (emailEnabled) {
+    const smtpStatus = smtpConfigured ? `✅ ${config.smtp.host}:${config.smtp.port}` : '❌ Not configured';
+    console.log(`║  SMTP:       ${smtpStatus.padEnd(52)}║`);
+    
+    const recipientDisplay = config.notifications.emailTo 
+      ? config.notifications.emailTo.split(',')[0] + (config.notifications.emailTo.split(',').length > 1 ? '...' : '')
+      : '(not set)';
+    console.log(`║  Email To:   ${recipientDisplay.padEnd(52)}║`);
+  }
+  
   console.log('╚══════════════════════════════════════════════════════════════════╝');
   console.log('');
 }

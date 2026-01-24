@@ -3,6 +3,7 @@ import ConversationMessage from '../models/ConversationMessage.js';
 import User from '../models/User.js';
 import { emitConversationNew, emitConversationUpdated, emitMessageNew } from './socket.service.js';
 import { shortId } from '../utils/requestId.js';
+import { notifyNewConversation } from './notification.service.js';
 
 export async function createHandoffConversation(user, messageBody, handoffMessage, requestId = null) {
   const rid = requestId ? shortId(requestId) : '????????';
@@ -44,6 +45,11 @@ export async function createHandoffConversation(user, messageBody, handoffMessag
         .populate('userId', 'phone language')
         .populate('assignedAgent', '_id name email role')
         .lean(), requestId);
+      
+      // Send email notification (non-blocking)
+      notifyNewConversation(conversation, user).catch(error => {
+        console.error(`[HumanHandoff][rid:${rid}] ⚠️  Notification failed (non-blocking): ${error.message}`);
+      });
     } else {
       conversation.lastMessageAt = now;
       conversation.lastInboundAt = now;
@@ -133,6 +139,11 @@ export async function handleHumanModeMessage(user, messageBody, requestId = null
         .populate('userId', 'phone language')
         .populate('assignedAgent', '_id name email role')
         .lean(), requestId);
+      
+      // Send email notification (non-blocking)
+      notifyNewConversation(conversation, user).catch(error => {
+        console.error(`[HumanHandoff][rid:${rid}] ⚠️  Notification failed (non-blocking): ${error.message}`);
+      });
     } else {
       conversation.lastMessageAt = now;
       conversation.lastInboundAt = now;
