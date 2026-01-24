@@ -5,6 +5,7 @@
  */
 
 import { formatUrlForWhatsapp } from './formatUrlForWhatsapp.js';
+import { getMessage } from '../i18n/index.js';
 
 /**
  * Format n8n search results for WhatsApp message.
@@ -25,9 +26,7 @@ export function formatN8nResults(results, language = 'he') {
   const items = results.slice(0, 3);
   
   // Build header
-  const header = language === 'he' 
-    ? 'מצאתי כמה אפשרויות עבורך:'
-    : 'I found a few options for you:';
+  const header = getMessage(language, 'autoLinksHeader');
   
   // Build items
   const formattedItems = items.map((item, index) => {

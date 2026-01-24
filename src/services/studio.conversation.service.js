@@ -110,11 +110,11 @@ export function extractPlateFromText(text) {
   return result;
 }
 
-function buildVehicleDetailsBlock(vehicle) {
+function buildVehicleDetailsBlock(vehicle, language = 'he') {
   const { plate, make, model, year, color } = vehicle || {};
   const lines = [];
   
-  lines.push('🚗 הרכב השמור שלך:');
+  lines.push(getMessage(language, 'savedVehicleHeader'));
   
   if (make || model) {
     const vehicleName = [make, model].filter(Boolean).join(' ');
@@ -122,15 +122,15 @@ function buildVehicleDetailsBlock(vehicle) {
   }
   
   if (year) {
-    lines.push(`📅 שנה: ${year}`);
+    lines.push(`${getMessage(language, 'vehicleYearLabel')} ${year}`);
   }
   
   if (color) {
-    lines.push(`🎨 צבע: ${color}`);
+    lines.push(`${getMessage(language, 'vehicleColorLabel')} ${color}`);
   }
   
   if (plate) {
-    lines.push(`📛 מספר רישוי: ${plate}`);
+    lines.push(`${getMessage(language, 'vehiclePlateLabel')} ${plate}`);
   }
   
   return lines.join('\n');
@@ -143,7 +143,7 @@ export async function handleIdle(user, messageBody, vehicleService = fetchVehicl
   if (user.lastVehicle && user.lastPlate) {
     console.log(`[StudioConvo] User has saved vehicle: ${user.lastPlate}`);
     
-    const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
+    const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle, user.language || 'he');
     const reply = getMessage(user.language || 'he', 'savedVehicleMenu', { detailsBlock });
     
     user.state = 'menu_for_saved_car';
@@ -210,16 +210,14 @@ export async function handleIdle(user, messageBody, vehicleService = fetchVehicl
     user.state = 'awaiting_part_for_new_car';
     await user.save();
     
-    const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
+    const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle, user.language || 'he');
     const vehicleFoundMsg = getMessage(user.language || 'he', 'vehicleFound', { detailsBlock });
-    const askPartMsg = getMessage(user.language || 'he', 'askPartForNewCar', {});
-    
-    const reply = `${vehicleFoundMsg}\n\n${askPartMsg}`;
     
     return {
-      reply,
+      reply: vehicleFoundMsg,
       handoff: false,
-      handoff_message: null
+      handoff_message: null,
+      skipRestartHint: true
     };
   }
   
@@ -352,16 +350,14 @@ export async function handleAwaitingPlate(user, messageBody) {
   user.state = 'awaiting_part_for_new_car';
   await user.save();
   
-  const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle);
+  const detailsBlock = buildVehicleDetailsBlock(user.lastVehicle, user.language || 'he');
   const vehicleFoundMsg = getMessage(user.language || 'he', 'vehicleFound', { detailsBlock });
-  const askPartMsg = getMessage(user.language || 'he', 'askPartForNewCar', {});
-  
-  const reply = `${vehicleFoundMsg}\n\n${askPartMsg}`;
   
   return {
-    reply,
+    reply: vehicleFoundMsg,
     handoff: false,
-    handoff_message: null
+    handoff_message: null,
+    skipRestartHint: true
   };
 }
 
@@ -434,6 +430,7 @@ export async function handleAwaitingPartForSavedCar(user, messageBody, requestId
         reply: processingMessage,
         handoff: false,
         handoff_message: null,
+        skipRestartHint: true
       };
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
@@ -537,6 +534,7 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
         reply: processingMessage,
         handoff: false,
         handoff_message: null,
+        skipRestartHint: true
       };
     } catch (err) {
       console.error(`[StudioConvo][rid:${rid}] ❌ Failed to enqueue job: ${err.message}`);
@@ -682,7 +680,8 @@ export async function handleStudioMessage(phone, messageBody, requestId = null, 
         break;
     }
     
-    if (!result.handoff) {
+    // Don't append restart hint to messages that have it built-in or need exact formatting
+    if (!result.handoff && !result.skipRestartHint) {
       result.reply = withRestartHint(result.reply, user.language || 'he');
     }
     

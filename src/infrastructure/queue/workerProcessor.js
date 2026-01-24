@@ -149,7 +149,7 @@ export async function processAutoLinksJob(job) {
       
     } else if (hasResults(preHandoffResult.results)) {
       const formattedResults = formatN8nResults(preHandoffResult.results, user.language || 'he');
-      const ackMessage = getMessage(user.language || 'he', 'partReceivedNeutral', {});
+      const ackMessage = getMessage(user.language || 'he', 'autoLinksFooter', {});
       messageText = `${formattedResults}\n\n${ackMessage}`;
       console.log(`[WORKER]    Formatted ${preHandoffResult.results.length} results`);
       
