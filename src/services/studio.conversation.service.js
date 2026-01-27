@@ -573,6 +573,7 @@ export async function handleAwaitingPartForNewCar(user, messageBody, requestId =
 export async function handleStudioMessage(phone, messageBody, requestId = null, options = {}) {
   const { vehicleService = fetchVehicleByPlate, userModel = User } = options;
   const rid = requestId ? shortId(requestId) : '????????';
+  const startTime = Date.now();
   
   try {
     console.log(`[StudioConvo][rid:${rid}] ============================================================`);
@@ -583,7 +584,10 @@ export async function handleStudioMessage(phone, messageBody, requestId = null, 
     console.log(`[StudioConvo][rid:${rid}] Message type: ${typeof messageBody}`);
     console.log(`[StudioConvo][rid:${rid}] ============================================================`);
     
+    const beforeLoadUser = Date.now();
     const user = await loadOrCreateUser(phone, userModel);
+    const afterLoadUser = Date.now();
+    console.log(`[PERF][rid:${rid}] loadOrCreateUser: ${afterLoadUser - beforeLoadUser}ms`);
     
     console.log(`[StudioConvo][rid:${rid}] User loaded - phone: ${user.phone}`);
     console.log(`[StudioConvo][rid:${rid}] User current state: ${user.state}`);
@@ -650,6 +654,7 @@ export async function handleStudioMessage(phone, messageBody, requestId = null, 
     
     console.log(`[StudioConvo][rid:${rid}] Routing to state handler: ${user.state}`);
     let result;
+    const beforeStateHandler = Date.now();
     
     switch (user.state) {
       case 'idle':
@@ -680,10 +685,17 @@ export async function handleStudioMessage(phone, messageBody, requestId = null, 
         break;
     }
     
+    const afterStateHandler = Date.now();
+    console.log(`[PERF][rid:${rid}] state handler '${user.state}': ${afterStateHandler - beforeStateHandler}ms`);
+    
     // Don't append restart hint to messages that have it built-in or need exact formatting
     if (!result.handoff && !result.skipRestartHint) {
       result.reply = withRestartHint(result.reply, user.language || 'he');
     }
+    
+    const endTime = Date.now();
+    const totalDuration = endTime - startTime;
+    console.log(`[PERF][rid:${rid}] TOTAL handleStudioMessage: ${totalDuration}ms`);
     
     return result;
     

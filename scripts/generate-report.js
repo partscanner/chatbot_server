@@ -8,6 +8,8 @@
  *   APP_ENV=development node scripts/generate-report.js --format=xlsx --from=2025-01-01 --to=2025-12-31
  *   APP_ENV=production node scripts/generate-report.js --format=json
  *   APP_ENV=development node scripts/generate-report.js --mock --format=xlsx
+ *   APP_ENV=production node scripts/generate-report.js --activity  (48h activity report)
+ *   APP_ENV=production node scripts/generate-report.js --activity --from=2026-01-24 --to=2026-01-26
  *
  * Note: APP_ENV is required. The script uses per-environment database credentials.
  */
@@ -31,6 +33,8 @@ import {
   ensureReportsDir,
 } from '../src/reports/paths.js';
 import { enrichPairsWithTesting } from '../src/reports/i18n/enrich.js';
+import { gatherActivityReportData } from '../src/reports/activityRepository.js';
+import { writeActivityReport } from '../src/reports/activityExcel.js';
 
 const LOG_PREFIX = '[REPORT]';
 
@@ -167,11 +171,16 @@ async function main() {
       default: false,
       description: 'Fail with exit code 1 if i18n coverage gates are not met',
     })
+    .option('activity', {
+      type: 'boolean',
+      default: false,
+      description: 'Generate 48h activity report (Studio flow only) instead of standard report',
+    })
     .help()
     .alias('help', 'h')
     .parseAsync();
 
-  const { from, to, dry, dateField, format, out, pairsLimit, mock, csv, csvDir } = argv;
+  const { from, to, dry, dateField, format, out, pairsLimit, mock, csv, csvDir, activity } = argv;
   const testingCol = argv['testing-col'];
   const translateMissing = argv['translate-missing'];
   const strictI18n = argv['strict-i18n'];
@@ -183,7 +192,47 @@ async function main() {
     console.error(`${LOG_PREFIX} No date range specified`);
   }
 
-  // Mock mode or real DB
+  // Handle activity report (separate flow)
+  if (activity) {
+    // Connect to MongoDB
+    await connectMongo();
+
+    // Dry run check
+    if (dry) {
+      console.error(`${LOG_PREFIX} DRY RUN OK (activity report mode)`);
+      await mongoose.disconnect();
+      process.exit(0);
+    }
+
+    console.error(`${LOG_PREFIX} Generating 48h activity report (Studio flow only)...`);
+    
+    // Gather activity data
+    const activityData = await gatherActivityReportData({ from, to });
+    
+    console.error(`${LOG_PREFIX} Found ${activityData.records.length} records`);
+    console.error(`${LOG_PREFIX} Unique phones: ${activityData.stats.totalPhones}`);
+    
+    // Ensure reports directory exists
+    await ensureReportsDir();
+    
+    // Generate filename
+    const timestamp = new Date().toISOString().split('T')[0];
+    const defaultFilename = `activity-report-48h-${timestamp}.xlsx`;
+    const outPath = out ?? join(reportOutDir(), defaultFilename);
+    const absolutePath = resolve(outPath);
+    
+    // Write Excel report
+    await writeActivityReport(activityData, absolutePath);
+    
+    console.error(`${LOG_PREFIX} Activity report written: ${absolutePath}`);
+    
+    // Disconnect
+    await mongoose.disconnect();
+    
+    process.exit(0);
+  }
+
+  // Mock mode or real DB (standard report)
   let metrics;
   if (mock) {
     console.error(`${LOG_PREFIX} Using mock data`);
