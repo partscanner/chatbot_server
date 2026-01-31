@@ -48,3 +48,6 @@ documentation/
 /reports/**/*.xlsx
 /reports/csv/**
 /reports/.i18n-cache/
+
+# Never commit docs
+/docs/
